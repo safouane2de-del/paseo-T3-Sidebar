@@ -1,5 +1,7 @@
 # T3-Sidebar
 
+![T3-Sidebar with private chat details covered](assets/sidebar.png)
+
 A sidebar for Paseo with chat search, project filtering, working chats, and a settled shelf.
 
 Install from this repository with `paseo plugin install git:safouane2de-del/paseo-thread-inbox`, then select T3-Sidebar in Settings > Sidebar.
