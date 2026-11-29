@@ -1,10 +1,10 @@
 # T3-Sidebar
 
-![T3-Sidebar with private chat details covered](assets/sidebar.png)
+<img src="assets/sidebar.png" alt="T3-Sidebar with private chat details covered" width="400">
 
 A sidebar for Paseo with chat search, project filtering, working chats, and a settled shelf.
 
-Install from this repository with `paseo plugin install git:safouane2de-del/paseo-thread-inbox`, then select T3-Sidebar in Settings > Sidebar.
+Install from this repository with `paseo plugin install git:safouane2de-del/paseo-T3-Sidebar`, then select T3-Sidebar in Settings > Sidebar.
 
 The checkmark settles a chat. Restore it from the Settled section. The project and overall counts reflect settled chats.
 

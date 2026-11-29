@@ -14,7 +14,7 @@
   "description": "A searchable inbox sidebar for Paseo chats",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/safouane2de-del/paseo-thread-inbox.git"
+    "url": "git+https://github.com/safouane2de-del/paseo-T3-Sidebar.git"
   },
   "files": [
     "paseo-plugin.json",
