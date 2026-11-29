@@ -1,6 +1,11 @@
 {
   "id": "thread-inbox",
-  "name": "Thread inbox",
+  "name": "T3-Sidebar",
   "description": "Organize Paseo chats in a searchable inbox with working and settled sections.",
-  "requirements": { "paseo": ">=0.18.1" }
+  "requirements": {
+    "paseo": ">=0.18.1"
+  },
+  "media": [
+    "assets/sidebar.png"
+  ]
 }

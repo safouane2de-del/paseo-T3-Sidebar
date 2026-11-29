@@ -382,5 +382,5 @@ const s = StyleSheet.create({
 });
 
 export default function contribute(client: PluginClientContext) {
-  return client.addSidebarView({ id: "inbox", title: "Thread inbox", Component: Inbox });
+  return client.addSidebarView({ id: "inbox", title: "T3-Sidebar", Component: Inbox });
 }

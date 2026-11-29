@@ -1,8 +1,8 @@
-# Thread inbox
+# T3-Sidebar
 
 A sidebar for Paseo with chat search, project filtering, working chats, and a settled shelf.
 
-Install from this repository with `paseo plugin install git:safouane2de-del/paseo-thread-inbox`, then select Thread inbox in Settings > Sidebar.
+Install from this repository with `paseo plugin install git:safouane2de-del/paseo-thread-inbox`, then select T3-Sidebar in Settings > Sidebar.
 
 The checkmark settles a chat. Restore it from the Settled section. The project and overall counts reflect settled chats.
 
