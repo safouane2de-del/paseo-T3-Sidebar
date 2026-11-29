@@ -1,0 +1,28 @@
+{
+  "name": "paseo-thread-inbox",
+  "private": true,
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@getpaseo/plugin": "0.18.1",
+    "@types/react": "^19.1.0",
+    "react": "19.1.0",
+    "react-native": "0.81.5",
+    "typescript": "~5.9.3"
+  },
+  "version": "1.0.0",
+  "description": "A searchable inbox sidebar for Paseo chats",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/safouane2de-del/paseo-thread-inbox.git"
+  },
+  "files": [
+    "paseo-plugin.json",
+    "index.client.tsx",
+    "client/",
+    "OVERVIEW.md",
+    "LICENSE.paseo",
+    "LICENSE.upstream"
+  ]
+}

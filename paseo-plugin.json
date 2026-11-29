@@ -1,0 +1,6 @@
+{
+  "id": "thread-inbox",
+  "name": "Thread inbox",
+  "description": "Organize Paseo chats in a searchable inbox with working and settled sections.",
+  "requirements": { "paseo": ">=0.18.1" }
+}
