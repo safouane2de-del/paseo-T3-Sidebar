@@ -1,6 +1,5 @@
 {
   "name": "paseo-thread-inbox",
-  "private": true,
   "scripts": {
     "typecheck": "tsc --noEmit"
   },
