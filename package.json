@@ -10,7 +10,7 @@
     "react-native": "0.81.5",
     "typescript": "~5.9.3"
   },
-  "version": "1.0.2",
+  "version": "1.1.0",
   "description": "A searchable inbox sidebar for Paseo chats",
   "repository": {
     "type": "git",

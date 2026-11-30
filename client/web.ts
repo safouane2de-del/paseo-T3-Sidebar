@@ -64,6 +64,9 @@ function mountNavigation() {
   const navigation = sidebar?.querySelector<HTMLElement>('[data-testid="sidebar-nav-scroll"]');
   if (!button || !navigation) return;
   const separator = sidebar?.querySelector<HTMLElement>('[data-testid="sidebar-nav-separator"]');
+  const footer = sidebar?.querySelector<HTMLElement>('[data-testid="sidebar-footer"]');
+  const previousFooterBorder = footer?.style.borderTopWidth;
+  if (footer) footer.style.borderTopWidth = "0px";
   const previousNav = navigation.style.cssText;
   const previousSeparator = separator?.style.display;
   const menuId = navigation.id || "thread-inbox-native-navigation";
@@ -128,6 +131,7 @@ function mountNavigation() {
     navigation.style.cssText = previousNav;
     navigation.id = previousId;
     if (separator) separator.style.display = previousSeparator ?? "";
+    if (footer) footer.style.borderTopWidth = previousFooterBorder ?? "";
     document.removeEventListener("pointerdown", closeOutside);
     document.removeEventListener("keydown", closeOnEscape);
     window.removeEventListener("resize", reposition);
