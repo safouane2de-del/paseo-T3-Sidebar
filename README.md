@@ -4,6 +4,12 @@
 
 A sidebar for Paseo with chat search, project filtering, working chats, and a settled shelf.
 
+## What's new in 1.1.0
+
+- Right-click a chat to open its context menu; left-click to open the chat.
+- Settle or restore a chat, copy its workspace path, and manage workspace names, pins, labels, and archiving from the menu.
+- Removed the sidebar divider lines for a cleaner layout.
+
 Install from this repository with `paseo plugin install git:safouane2de-del/paseo-T3-Sidebar`, then select T3-Sidebar in Settings > Sidebar.
 
 The checkmark settles a chat. Restore it from the Settled section. The project and overall counts reflect settled chats.
