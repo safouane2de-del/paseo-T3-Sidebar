@@ -2,10 +2,12 @@ import * as React from "react";
 import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import {
   useAgent, useAgents, useHosts, usePaseo, useProject, useProjects, useWorkspace, useWorkspaces,
-  type AgentRef, type PluginClientContext, type PluginSidebarViewProps, type ProjectRef, type WorkspaceRef,
+  type AgentRef, type PluginClientContext, type PluginI18n, type PluginSidebarViewProps, type ProjectRef,
+  type WorkspaceRef,
 } from "@getpaseo/plugin/client";
 import { Icon, copyText } from "@getpaseo/plugin/client/ui";
 import { dockNavigation, openAddProject, openNewChat, closeSidebar, navigateHistory } from "./client/web";
+import { messages, TranslationsProvider, useTranslate } from "./client/i18n";
 import { paseoLogo } from "./client/paseo-logo";
 import { providerIcons } from "./client/provider-icons";
 
@@ -16,6 +18,7 @@ type Shelf = "inbox" | "working" | "settled";
 type Change = (reference: AgentRef, settled: boolean, title: string) => void;
 
 function WorkingTime({ since }: { since: string | null }) {
+  const t = useTranslate();
   const [mounted] = React.useState(Date.now);
   const [now, setNow] = React.useState(Date.now);
   React.useEffect(() => {
@@ -24,10 +27,14 @@ function WorkingTime({ since }: { since: string | null }) {
   }, []);
   const start = Date.parse(since ?? "");
   const seconds = Math.max(0, Math.floor((now - (Number.isFinite(start) ? start : mounted)) / 1000));
-  const duration = seconds < 60 ? seconds + "s" : Math.floor(seconds / 60) + "m " + seconds % 60 + "s";
+  const duration = seconds < 60
+    ? t("elapsedSeconds", { seconds })
+    : t("elapsedMinutes", { minutes: Math.floor(seconds / 60), seconds: seconds % 60 });
   return <View style={s.status}>
     <ActivityIndicator size={13} color="#469fff" />
-    <Text style={[s.statusLabel, { color: "#469fff", fontVariant: ["tabular-nums"] }]}>Working {duration}</Text>
+    <Text style={[s.statusLabel, { color: "#469fff", fontVariant: ["tabular-nums"] }]}>
+      {t("workingElapsed", { duration })}
+    </Text>
   </View>;
 }
 
@@ -35,11 +42,12 @@ function ThreadRow({ reference, shelf, pending, change, view }: {
   reference: AgentRef; shelf: Shelf; pending: boolean; change: Change; view: Props;
 }) {
   const agent = useAgent(reference);
+  const t = useTranslate();
   if (!agent) return null;
   const failed = agent.status === "error" || agent.attentionReason === "error";
   const done = agent.status === "idle" && agent.attentionReason === "finished";
   return <ThreadCard reference={reference} workspace={agent.workspace} shelf={shelf} pending={pending}
-    change={change} view={view} title={agent.title || "Untitled thread"} provider={agent.provider}
+    change={change} view={view} title={agent.title || t("untitledThread")} provider={agent.provider}
     activity={agent.lastActivityAt} failed={failed} done={done} attention={agent.requiresAttention && !done} />;
 }
 
@@ -59,6 +67,7 @@ function ThreadCard({ reference, workspace, shelf, pending, change, view, title,
   const [editValue, setEditValue] = React.useState("");
   const [menuBusy, setMenuBusy] = React.useState(false);
   const paseo = usePaseo();
+  const t = useTranslate();
   React.useEffect(() => {
     const node = cardRef.current;
     if (Platform.OS !== "web" || !node?.addEventListener) return;
@@ -84,14 +93,17 @@ function ThreadCard({ reference, workspace, shelf, pending, change, view, title,
   const card = !settled && (working || done);
   const brand = providerIcons[provider === "claude-code" ? "claude" : provider];
   const minutes = Math.max(0, Math.floor((Date.now() - Date.parse(activity)) / 60000));
-  const age = !Number.isFinite(minutes) ? "" : minutes < 1 ? "now" : minutes < 60 ? minutes + "m" :
-    minutes < 1440 ? Math.floor(minutes / 60) + "h" : Math.floor(minutes / 1440) + "d";
-  const status = settled ? "Settled" : failed ? "Failed" : working ? "Working" : done ? "Done" : attention ? "Needs attention" : age;
+  const age = !Number.isFinite(minutes) ? "" : minutes < 1 ? t("now") :
+    minutes < 60 ? t("minutesAgo", { minutes }) :
+      minutes < 1440 ? t("hoursAgo", { hours: Math.floor(minutes / 60) }) :
+        t("daysAgo", { days: Math.floor(minutes / 1440) });
+  const status = settled ? t("statusSettled") : failed ? t("statusFailed") : working ? t("statusWorking") :
+    done ? t("statusDone") : attention ? t("statusAttention") : age;
   const project = item.projectDisplayName;
   const host = hosts.find(entry => entry.serverId === reference.hostId)?.label ?? item.name;
-  const action = settled ? "Restore" : "Settle";
+  const action = settled ? t("restore") : t("settle");
   return <View ref={cardRef} style={[s.card, { backgroundColor: card || selected || hover ? colors.surface2 : colors.surface0 }]}>
-    <Pressable accessibilityRole="button" accessibilityLabel={[title, project, provider, status].join(", ")}
+    <Pressable accessibilityRole="button" accessibilityLabel={t("chatSummary", { title, project, provider, status })}
       accessibilityState={{ selected }} onPress={() => view.navigation.openAgent(reference)}
       onLongPress={() => { if (Platform.OS !== "web") { setMenuError(""); setMenuPage("main"); setMenuOpen(true); } }}
       onHoverIn={() => setHover(true)} onHoverOut={() => setHover(false)}
@@ -112,7 +124,7 @@ function ThreadCard({ reference, workspace, shelf, pending, change, view, title,
             working ? <WorkingTime since={item.status === "running" ? item.statusEnteredAt : null} /> :
             done ? <View style={s.status}>
               <Icon name="CircleCheck" size={14} color={colors.statusSuccess} />
-              <Text style={[s.statusLabel, { color: colors.statusSuccess }]}>Done</Text>
+              <Text style={[s.statusLabel, { color: colors.statusSuccess }]}>{t("statusDone")}</Text>
             </View> :
             attention ? <Icon name="CircleDot" size={12} color={colors.accent} /> :
             <Text style={[s.small, { color: colors.foregroundMuted }]}>{age}</Text>}
@@ -133,82 +145,82 @@ function ThreadCard({ reference, workspace, shelf, pending, change, view, title,
     </Pressable>
     <Modal transparent visible={menuOpen} animationType="fade" onRequestClose={() => setMenuOpen(false)}>
       <View style={s.menuBackdrop}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Close chat menu" onPress={() => setMenuOpen(false)} style={s.menuDismiss} />
+        <Pressable accessibilityRole="button" accessibilityLabel={t("closeChatMenu")} onPress={() => setMenuOpen(false)} style={s.menuDismiss} />
         <View accessibilityViewIsModal style={[s.menu, Platform.OS === "web" ? { position: "absolute", left: menuPosition.left, top: menuPosition.top } : null, { backgroundColor: colors.surface2, borderColor: colors.border }]}>
           {menuPage === "main" && <>
             <Pressable accessibilityRole="button" style={s.menuItem} disabled={pending}
               onPress={() => { setMenuOpen(false); change(reference, !settled, title); }}>
-              <Text style={{ color: colors.foreground }}>{settled ? "Restore thread" : "Settle thread"}</Text>
+              <Text style={{ color: colors.foreground }}>{settled ? t("restoreThread") : t("settleThread")}</Text>
             </Pressable>
             <Pressable accessibilityRole="button" style={s.menuItem} disabled={menuBusy} onPress={async () => {
               setMenuBusy(true); setMenuError("");
               try { await copyText(item.directory); setMenuOpen(false); }
               catch (cause) { setMenuError(cause instanceof Error ? cause.message : String(cause)); }
               finally { setMenuBusy(false); }
-            }}><Text style={{ color: colors.foreground }}>Copy path</Text></Pressable>
+            }}><Text style={{ color: colors.foreground }}>{t("copyPath")}</Text></Pressable>
             <Pressable accessibilityRole="button" style={s.menuItem} onPress={() => {
               setEditValue(item.title ?? item.name); setMenuError(""); setMenuPage("rename");
-            }}><Text style={{ color: colors.foreground }}>Rename workspace</Text></Pressable>
+            }}><Text style={{ color: colors.foreground }}>{t("renameWorkspace")}</Text></Pressable>
             <Pressable accessibilityRole="button" style={s.menuItem} disabled={menuBusy} onPress={async () => {
               setMenuBusy(true); setMenuError("");
               try { await paseo.workspaces.ref(workspace).setPinned(!item.pinnedAt); setMenuOpen(false); }
               catch (cause) { setMenuError(cause instanceof Error ? cause.message : String(cause)); }
               finally { setMenuBusy(false); }
-            }}><Text style={{ color: colors.foreground }}>{item.pinnedAt ? "Unpin workspace" : "Pin workspace"}</Text></Pressable>
+            }}><Text style={{ color: colors.foreground }}>{item.pinnedAt ? t("unpinWorkspace") : t("pinWorkspace")}</Text></Pressable>
             <Pressable accessibilityRole="button" style={s.menuItem} onPress={() => {
               setEditValue(""); setMenuError(""); setMenuPage("labels");
-            }}><Text style={{ color: colors.foreground }}>Labels</Text></Pressable>
+            }}><Text style={{ color: colors.foreground }}>{t("labels")}</Text></Pressable>
             <Pressable accessibilityRole="button" style={s.menuItem} onPress={() => {
               setMenuError(""); setMenuPage("archive");
-            }}><Text style={{ color: colors.foreground }}>Archive workspace</Text></Pressable>
+            }}><Text style={{ color: colors.foreground }}>{t("archiveWorkspace")}</Text></Pressable>
           </>}
           {menuPage === "rename" && <>
-            <Text style={[s.message, { color: colors.foregroundMuted }]}>Workspace name</Text>
-            <TextInput accessibilityLabel="Workspace name" value={editValue} onChangeText={setEditValue}
+            <Text style={[s.message, { color: colors.foregroundMuted }]}>{t("workspaceName")}</Text>
+            <TextInput accessibilityLabel={t("workspaceName")} value={editValue} onChangeText={setEditValue}
               autoFocus style={[s.menuInput, { color: colors.foreground, borderColor: colors.border }]} />
-            <Pressable accessibilityRole="button" accessibilityLabel="Save workspace name" style={s.menuItem}
+            <Pressable accessibilityRole="button" accessibilityLabel={t("saveWorkspaceName")} style={s.menuItem}
               disabled={menuBusy || !editValue.trim()} onPress={async () => {
                 setMenuBusy(true); setMenuError("");
                 try { await paseo.workspaces.ref(workspace).setTitle(editValue.trim()); setMenuOpen(false); }
                 catch (cause) { setMenuError(cause instanceof Error ? cause.message : String(cause)); }
                 finally { setMenuBusy(false); }
-              }}><Text style={{ color: colors.foreground }}>Save</Text></Pressable>
+              }}><Text style={{ color: colors.foreground }}>{t("save")}</Text></Pressable>
           </>}
           {menuPage === "labels" && <>
-            <Text style={[s.message, { color: colors.foregroundMuted }]}>Current workspace labels</Text>
+            <Text style={[s.message, { color: colors.foregroundMuted }]}>{t("currentWorkspaceLabels")}</Text>
             {item.labels.map(label => <Pressable key={label} accessibilityRole="button" style={s.menuItem}
               disabled={menuBusy} onPress={async () => {
                 setMenuBusy(true); setMenuError("");
                 try { await paseo.workspaces.ref(workspace).setLabel(label, { assigned: false }); }
                 catch (cause) { setMenuError(cause instanceof Error ? cause.message : String(cause)); }
                 finally { setMenuBusy(false); }
-              }}><Text style={{ color: colors.foreground }}>Remove {label}</Text></Pressable>)}
-            <TextInput accessibilityLabel="New label" placeholder="Add label" placeholderTextColor={colors.foregroundMuted}
+              }}><Text style={{ color: colors.foreground }}>{t("removeLabel", { label })}</Text></Pressable>)}
+            <TextInput accessibilityLabel={t("newLabel")} placeholder={t("addLabel")} placeholderTextColor={colors.foregroundMuted}
               value={editValue} onChangeText={setEditValue} style={[s.menuInput, { color: colors.foreground, borderColor: colors.border }]} />
             <Pressable accessibilityRole="button" style={s.menuItem} disabled={menuBusy || !editValue.trim()} onPress={async () => {
               setMenuBusy(true); setMenuError("");
               try { await paseo.workspaces.ref(workspace).setLabel(editValue.trim(), { assigned: true }); setEditValue(""); }
               catch (cause) { setMenuError(cause instanceof Error ? cause.message : String(cause)); }
               finally { setMenuBusy(false); }
-            }}><Text style={{ color: colors.foreground }}>Add label</Text></Pressable>
+            }}><Text style={{ color: colors.foreground }}>{t("addLabel")}</Text></Pressable>
           </>}
           {menuPage === "archive" && <>
-            <Text style={[s.message, { color: colors.foreground }]}>Archive this workspace and its chats?</Text>
+            <Text style={[s.message, { color: colors.foreground }]}>{t("archiveConfirm")}</Text>
             <Pressable accessibilityRole="button" style={s.menuItem} disabled={menuBusy} onPress={async () => {
               setMenuBusy(true); setMenuError("");
               try { await paseo.workspaces.ref(workspace).archive(); setMenuOpen(false); }
               catch (cause) { setMenuError(cause instanceof Error ? cause.message : String(cause)); }
               finally { setMenuBusy(false); }
-            }}><Text style={{ color: colors.statusDanger }}>Archive workspace</Text></Pressable>
+            }}><Text style={{ color: colors.statusDanger }}>{t("archiveWorkspace")}</Text></Pressable>
           </>}
           {!!menuError && <Text accessibilityRole="alert" style={[s.message, { color: colors.statusDanger }]}>{menuError}</Text>}
           <Pressable accessibilityRole="button" style={s.menuItem} onPress={() => setMenuOpen(false)}>
-            <Text style={{ color: colors.foregroundMuted }}>Cancel</Text>
+            <Text style={{ color: colors.foregroundMuted }}>{t("cancel")}</Text>
           </Pressable>
         </View>
       </View>
     </Modal>
-    <Pressable accessibilityRole="button" accessibilityLabel={action + " " + title}
+    <Pressable accessibilityRole="button" accessibilityLabel={t("actionForChat", { action, title })}
       onHoverIn={() => setHover(true)} onHoverOut={() => setHover(false)}
       disabled={pending} onPress={() => change(reference, !settled, title)}
       style={[s.action, { opacity: pending ? 0.45 : 1 }]}>
@@ -237,12 +249,13 @@ function SettledProject({ project, chats, renderChat, colors, searching }: {
   searching: boolean;
 }) {
   const item = useProject(project);
+  const t = useTranslate();
   const [expanded, setExpanded] = React.useState<boolean | null>(null);
   const open = expanded ?? chats.length > 0;
   if (!item) return null;
   return <View>
     <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }}
-      accessibilityLabel={item.displayName + ", " + chats.length + " settled chats"}
+      accessibilityLabel={t("settledChats", { name: item.displayName, chats: chats.length })}
       onPress={() => setExpanded(!open)} style={s.projectRow}>
       <Icon name="Folder" size={14} color={colors.foregroundMuted} />
       <Text numberOfLines={1} style={[s.projectLabel, { color: colors.foreground }]}>{item.displayName}</Text>
@@ -252,7 +265,7 @@ function SettledProject({ project, chats, renderChat, colors, searching }: {
     {open && <View style={s.settledProjectChats}>
       {chats.length > 0 ? chats.map(renderChat) :
         <Text style={[s.message, { color: colors.foregroundMuted }]}>
-          {searching ? "No matching settled chats" : "No settled chats yet"}
+          {searching ? t("noMatchingSettledChats") : t("noSettledChats")}
         </Text>}
     </View>}
   </View>;
@@ -261,8 +274,9 @@ function SettledProject({ project, chats, renderChat, colors, searching }: {
 function ShelfButton({ label, count, open, toggle, view }: {
   label: string; count: number; open: boolean; toggle: () => void; view: Props;
 }) {
+  const t = useTranslate();
   const { colors } = view.theme;
-  return <Pressable accessibilityRole="button" accessibilityLabel={label + ", " + count}
+  return <Pressable accessibilityRole="button" accessibilityLabel={t("shelfSummary", { label, total: count })}
     accessibilityState={{ expanded: open }} onPress={toggle}
     style={[s.toggle, { minHeight: view.layout.compact ? 44 : 36, borderColor: colors.border }]}>
     <Text style={[s.label, s.grow, { color: colors.foregroundMuted }]}>{label}</Text>
@@ -272,6 +286,7 @@ function ShelfButton({ label, count, open, toggle, view }: {
 }
 
 function Inbox(view: Props) {
+  const t = useTranslate();
   const { colors } = view.theme;
   React.useEffect(dockNavigation, []);
   const paseo = usePaseo();
@@ -305,7 +320,7 @@ function Inbox(view: Props) {
   const isSettled = (key: string, stored: unknown) => pending.get(key) ?? (stored === true);
   const shelves = useAgents({
     where: agent => !agent.background
-      && (!query || (agent.title || "Untitled thread").toLowerCase().includes(query))
+      && (!query || (agent.title || t("untitledThread")).toLowerCase().includes(query))
       && (isSettled(agent.ref.key, agent.metadata?.[settledKey]) ||
         (projectByWorkspace.has(agent.workspace.key) &&
           (!selectedProject || projectByWorkspace.get(agent.workspace.key) === selectedProject.key))),
@@ -335,8 +350,10 @@ function Inbox(view: Props) {
     try {
       await paseo.agents.ref(agent).setMetadata({ [settledKey]: settled || null });
     } catch (cause) {
-      setError("Could not " + (settled ? "settle " : "restore ") + title + ". " +
-        (cause instanceof Error ? cause.message : String(cause)));
+      setError(t(settled ? "settleFailed" : "restoreFailed", {
+        title,
+        message: cause instanceof Error ? cause.message : String(cause),
+      }));
     } finally {
       locks.current.delete(agent.key);
       setPending(previous => {
@@ -361,56 +378,57 @@ function Inbox(view: Props) {
 
   return <View testID="thread-inbox-layout" style={[s.panel, { backgroundColor: colors.surface0 }]}>
     <View style={s.header}>
-      <Pressable accessibilityRole="button" accessibilityLabel="Close sidebar" style={s.iconButton}
+      <Pressable accessibilityRole="button" accessibilityLabel={t("closeSidebar")} style={s.iconButton}
         onPress={() => { if (Platform.OS !== "web" || !closeSidebar()) view.dismiss(); }}>
         <Icon name="PanelLeftClose" size={16} color={colors.foregroundMuted} />
       </Pressable>
-      <Pressable accessibilityRole="button" accessibilityLabel="Go to Paseo home" style={s.brand}
+      <Pressable accessibilityRole="button" accessibilityLabel={t("goHome")} style={s.brand}
         onPress={() => {
           if (openNewChat()) return;
           if (selectedProject) view.navigation.openProject(selectedProject);
-          else setError("Enable New workspace in Settings > Sidebar to open the home screen.");
+          else setError(t("enableNewWorkspaceHome"));
         }}>
         <Icon icon={paseoLogo} size={21} color={colors.foreground} />
         <Text style={{fontSize:15, fontWeight:"600", color:colors.foreground}}>Paseo</Text>
       </Pressable>
       {Platform.OS === "web" && <>
-        <Pressable accessibilityRole="button" accessibilityLabel="Go back" style={s.iconButton}
+        <Pressable accessibilityRole="button" accessibilityLabel={t("goBack")} style={s.iconButton}
           onPress={() => navigateHistory("back")}><Icon name="ArrowLeft" size={15} color={colors.foregroundMuted} /></Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel="Go forward" style={s.iconButton}
+        <Pressable accessibilityRole="button" accessibilityLabel={t("goForward")} style={s.iconButton}
           onPress={() => navigateHistory("forward")}><Icon name="ArrowRight" size={15} color={colors.foregroundMuted} /></Pressable>
       </>}
     </View>
     <View style={s.toolbar}>
       <View style={[s.search, { backgroundColor: colors.surface2 }, searchFocused && { borderColor: colors.accent }]}>
         <Icon name="Search" size={14} color={colors.foregroundMuted} />
-        <TextInput accessibilityLabel="Search chats" placeholder="Search" value={search} onChangeText={setSearch}
+        <TextInput accessibilityLabel={t("searchChats")} placeholder={t("search")} value={search} onChangeText={setSearch}
           onFocus={() => setSearchFocused(true)} onBlur={() => setSearchFocused(false)}
           placeholderTextColor={colors.foregroundMuted} autoCorrect={false} autoCapitalize="none"
           style={[s.searchInput, { color: colors.foreground }]} />
-        {search !== "" && <Pressable accessibilityRole="button" accessibilityLabel="Clear search"
+        {search !== "" && <Pressable accessibilityRole="button" accessibilityLabel={t("clearSearch")}
           onPress={() => setSearch("")} style={s.iconButton}><Icon name="X" size={14} color={colors.foregroundMuted} /></Pressable>}
       </View>
-      <Pressable accessibilityRole="button" accessibilityLabel={selectedProject && scope ? "Projects, " + scope.name : "Projects"}
+      <Pressable accessibilityRole="button"
+        accessibilityLabel={selectedProject && scope ? t("projectsWithScope", { project: scope.name }) : t("projects")}
         accessibilityState={{ expanded: picker }} onPress={() => picker ? closePicker() : setPicker(true)} style={s.iconButton}>
         <Icon name="Folder" size={16} color={selectedProject ? colors.accent : colors.foregroundMuted} />
       </Pressable>
       {Platform.OS === "web" && <>
-        <Pressable accessibilityRole="button" accessibilityLabel="Sidebar navigation" testID="thread-inbox-navigation"
+        <Pressable accessibilityRole="button" accessibilityLabel={t("sidebarNavigation")} testID="thread-inbox-navigation"
           onPress={closePicker} style={s.iconButton}><Icon name="Menu" size={16} color="#fff" /></Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel="New chat" style={s.iconButton}
+        <Pressable accessibilityRole="button" accessibilityLabel={t("newChat")} style={s.iconButton}
           onPress={() => {
             closePicker();
             if (openNewChat()) return;
             if (selectedProject) view.navigation.openProject(selectedProject);
-            else setError("Enable New workspace in Settings > Sidebar to start a new chat here.");
+            else setError(t("enableNewWorkspaceChat"));
           }}><Icon name="SquarePen" size={16} color={colors.foreground} /></Pressable>
       </>}
     </View>
     {picker && <View style={[s.projectPicker, { backgroundColor: colors.surface0, borderColor: colors.border }]}>
       <View style={[s.projectSearch, { borderColor: colors.accent }]}>
         <Icon name="Search" size={14} color={colors.foregroundMuted} />
-        <TextInput autoFocus accessibilityLabel="Search projects" placeholder="Search projects..."
+        <TextInput autoFocus accessibilityLabel={t("searchProjects")} placeholder={t("searchProjectsPlaceholder")}
           value={projectSearch} onChangeText={setProjectSearch} placeholderTextColor={colors.foregroundMuted}
           autoCorrect={false} autoCapitalize="none" style={[s.searchInput, { color: colors.foreground }]} />
       </View>
@@ -418,41 +436,41 @@ function Inbox(view: Props) {
         {Platform.OS === "web" && <Pressable accessibilityRole="button" style={s.projectRow}
           onPress={() => {
             if (openAddProject()) closePicker();
-            else setError("Add project is unavailable");
+            else setError(t("addProjectUnavailable"));
           }}>
           <Icon name="FolderPlus" size={15} color={colors.foregroundMuted} />
-          <Text style={[s.projectLabel, { color: colors.foreground }]}>Add project</Text>
+          <Text style={[s.projectLabel, { color: colors.foreground }]}>{t("addProject")}</Text>
         </Pressable>}
         <Pressable accessibilityRole="button" accessibilityState={{ selected: !selectedProject }}
           onPress={() => { setScope(null); closePicker(); }}
           style={[s.projectRow, !selectedProject && { backgroundColor: colors.surface2 }]}>
           <Icon name={selectedProject ? "Folder" : "FolderCheck"} size={15} color={colors.foregroundMuted} />
-          <Text style={[s.projectLabel, { color: colors.foreground }]}>All projects</Text>
+          <Text style={[s.projectLabel, { color: colors.foreground }]}>{t("allProjects")}</Text>
         </Pressable>
         {matchingProjects.map(project => <ProjectChoice key={project.key} project={project} colors={colors}
           selected={selectedProject?.key === project.key} pick={name => { setScope({ key: project.key, name }); closePicker(); }} />)}
         {matchingProjects.length === 0 && <Text style={[s.message, { color: colors.foregroundMuted }]}>
-          {projectQuery ? "No matching projects" : "No projects yet"}
+          {projectQuery ? t("noMatchingProjects") : t("noProjects")}
         </Text>}
       </ScrollView>
     </View>}
     <ScrollView style={s.grow} contentContainerStyle={s.list} keyboardShouldPersistTaps="handled">
       {rows("inbox")}
-      {query && shelves.length === 0 ? <Text style={[s.message, { color: colors.foregroundMuted }]}>No matching chats</Text> : null}
+      {query && shelves.length === 0 ? <Text style={[s.message, { color: colors.foregroundMuted }]}>{t("noMatchingChats")}</Text> : null}
     </ScrollView>
     {!!error && <Text accessibilityRole="alert" style={[s.message, { color: colors.statusDanger }]}>{error}</Text>}
     {workingCount > 0 && <>
-      <ShelfButton label="Working" count={workingCount} open={workingOpen} toggle={() => setWorkingOpen(open => !open)} view={view} />
+      <ShelfButton label={t("shelfWorking")} count={workingCount} open={workingOpen} toggle={() => setWorkingOpen(open => !open)} view={view} />
       {workingOpen && <ScrollView style={s.drawer} contentContainerStyle={s.list}>{rows("working")}</ScrollView>}
     </>}
-    <ShelfButton label="Settled" count={settledCount} open={settledOpen} toggle={() => setSettledOpen(open => !open)} view={view} />
+    <ShelfButton label={t("shelfSettled")} count={settledCount} open={settledOpen} toggle={() => setSettledOpen(open => !open)} view={view} />
     {settledOpen && <ScrollView style={s.drawer} contentContainerStyle={s.list} keyboardShouldPersistTaps="handled">
       {projects.map(project => <SettledProject key={project.key} project={project}
         chats={chatsByProject.get(project.key) ?? []} colors={colors} searching={query !== ""}
         renderChat={reference => renderChat(reference, "settled")} />)}
       {otherSettledChats.map(reference => renderChat(reference, "settled"))}
       {projects.length === 0 && settledCount === 0 &&
-        <Text style={[s.message, { color: colors.foregroundMuted }]}>No projects yet</Text>}
+        <Text style={[s.message, { color: colors.foregroundMuted }]}>{t("noProjects")}</Text>}
     </ScrollView>}
   </View>;
 }
@@ -493,6 +511,17 @@ const s = StyleSheet.create({
   message: { padding: 8, fontSize: 12 },
 });
 
+/** Carries the client i18n runtime down to the view and resolves the host language for the title. */
+function withTranslations(runtime: PluginI18n, Inner: React.ComponentType<Props>) {
+  return function TranslatedView(props: Props) {
+    return <TranslationsProvider runtime={runtime}><Inner {...props} /></TranslationsProvider>;
+  };
+}
+
 export default function contribute(client: PluginClientContext) {
-  return client.addSidebarView({ id: "inbox", title: "T3-Sidebar", Component: Inbox });
+  return client.addSidebarView({
+    id: "inbox",
+    title: messages.message("title"),
+    Component: withTranslations(client.i18n, Inbox),
+  });
 }
