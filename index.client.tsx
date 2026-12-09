@@ -77,16 +77,21 @@ function WorkingTime({ since }: { since: string | null }) {
 
 function MenuRow({ label, colors, icon, danger, muted, chevron, disabled, highlight, onPress, onHoverIn }: {
   label: string; colors: Colors; icon?: string; danger?: boolean; muted?: boolean; chevron?: boolean;
-  disabled?: boolean; highlight?: boolean; onPress: () => void; onHoverIn?: () => void;
+  disabled?: boolean; highlight?: boolean; onPress: (top: number) => void; onHoverIn?: (top: number) => void;
 }) {
   const [hover, setHover] = React.useState(false);
   const rowRef = React.useRef<any>(null);
   const hoverInRef = React.useRef(onHoverIn);
   hoverInRef.current = onHoverIn;
+  const rowTop = () => {
+    const node = rowRef.current;
+    if (Platform.OS !== "web" || !node?.getBoundingClientRect) return 0;
+    return node.getBoundingClientRect().top;
+  };
   React.useEffect(() => {
     const node = rowRef.current;
     if (Platform.OS !== "web" || !node?.addEventListener) return;
-    const enterHover = () => { setHover(true); if (hoverInRef.current) hoverInRef.current(); };
+    const enterHover = () => { setHover(true); if (hoverInRef.current) hoverInRef.current(rowTop()); };
     const leaveHover = () => setHover(false);
     node.addEventListener("pointerenter", enterHover);
     node.addEventListener("pointerleave", leaveHover);
@@ -100,7 +105,8 @@ function MenuRow({ label, colors, icon, danger, muted, chevron, disabled, highli
     };
   }, []);
   return <View ref={rowRef}>
-    <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled} onPress={onPress}
+    <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled}
+      onPress={() => onPress(rowTop())}
       style={[s.menuItem, (hover || highlight === true) && { backgroundColor: colors.surface2 }]}>
       {icon ? <Icon name={icon} size={14} color={danger ? colors.statusDanger : colors.foregroundMuted} /> : null}
       <Text numberOfLines={1} style={{ flex: 1, fontSize: 13,
@@ -166,6 +172,7 @@ function ThreadCard({ reference, workspace, shelf, pending, change, notify, view
   const cardRef = React.useRef<any>(null);
   const [menuError, setMenuError] = React.useState("");
   const [sheet, setSheet] = React.useState<"snooze" | "custom" | "labels" | "rename" | "archive" | null>(null);
+  const [sheetTop, setSheetTop] = React.useState(8);
   const [editValue, setEditValue] = React.useState("");
   const [menuBusy, setMenuBusy] = React.useState(false);
   const [pinBusy, setPinBusy] = React.useState(false);
@@ -223,6 +230,10 @@ function ThreadCard({ reference, workspace, shelf, pending, change, notify, view
   const action = snoozed ? "Wake" : settled ? "Restore" : "Settle";
   const flyoutMode = Platform.OS === "web" && !view.layout.compact;
   const flyoutFitsRight = !flyoutMode || menuPosition.left + 444 <= window.innerWidth;
+  const openSheet = (next: "snooze" | "custom" | "labels" | "rename" | "archive", top: number) => {
+    if (flyoutMode) setSheetTop(Math.max(8, Math.min(top, window.innerHeight - 300)));
+    setSheet(next);
+  };
   const clearSheet = () => setSheet(null);
   const closeMenu = () => { setMenuOpen(false); setSheet(null); setMenuError(""); };
   const applySnooze = async (until: string | null) => {
@@ -248,8 +259,11 @@ function ThreadCard({ reference, workspace, shelf, pending, change, notify, view
         closeMenu(); change(reference, !settled, title);
       }} />
     <MenuRow colors={colors} chevron highlight={sheet === "snooze"} label="Snooze"
-      onHoverIn={flyoutMode ? () => setSheet("snooze") : undefined}
-      onPress={() => setSheet(flyoutMode && sheet === "snooze" ? null : "snooze")} />
+      onHoverIn={flyoutMode ? top => openSheet("snooze", top) : undefined}
+      onPress={top => {
+        if (flyoutMode && sheet === "snooze") { setSheet(null); return; }
+        openSheet("snooze", top);
+      }} />
     <MenuDivider colors={colors} />
     <MenuRow colors={colors} disabled={menuBusy} label="Copy path" onHoverIn={flyoutMode ? clearSheet : undefined}
       onPress={async () => {
@@ -259,15 +273,15 @@ function ThreadCard({ reference, workspace, shelf, pending, change, notify, view
         finally { setMenuBusy(false); }
       }} />
     <MenuRow colors={colors} chevron highlight={sheet === "rename"} label="Rename workspace"
-      onHoverIn={flyoutMode ? () => { setEditValue(item.title ?? item.name); setSheet("rename"); } : undefined}
-      onPress={() => { setEditValue(item.title ?? item.name); setSheet("rename"); }} />
+      onHoverIn={flyoutMode ? top => { setEditValue(item.title ?? item.name); openSheet("rename", top); } : undefined}
+      onPress={top => { setEditValue(item.title ?? item.name); openSheet("rename", top); }} />
     <MenuRow colors={colors} chevron highlight={sheet === "labels"} label="Labels"
-      onHoverIn={flyoutMode ? () => { setEditValue(""); setSheet("labels"); } : undefined}
-      onPress={() => { setEditValue(""); setSheet("labels"); }} />
+      onHoverIn={flyoutMode ? top => { setEditValue(""); openSheet("labels", top); } : undefined}
+      onPress={top => { setEditValue(""); openSheet("labels", top); }} />
     <MenuDivider colors={colors} />
     <MenuRow colors={colors} chevron danger icon="Trash2" highlight={sheet === "archive"} label="Archive workspace"
-      onHoverIn={flyoutMode ? () => setSheet("archive") : undefined}
-      onPress={() => setSheet("archive")} />
+      onHoverIn={flyoutMode ? top => openSheet("archive", top) : undefined}
+      onPress={top => openSheet("archive", top)} />
   </>;
   const snoozeSheet = <>
     <Text style={[s.message, { color: colors.foregroundMuted }]}>Hide this chat until</Text>
@@ -404,7 +418,7 @@ function ThreadCard({ reference, workspace, shelf, pending, change, notify, view
         </View>
         {flyoutMode && sheet && <View
           style={[s.menuPanel, { backgroundColor: colors.surface1, borderColor: colors.border },
-            { position: "absolute", top: menuPosition.top,
+            { position: "absolute", top: sheetTop,
               left: flyoutFitsRight ? menuPosition.left + 222 : Math.max(8, menuPosition.left - 222) }]}>
           {sheetNode}
           {errorNode}
