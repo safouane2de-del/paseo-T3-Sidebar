@@ -220,6 +220,16 @@ function ThreadCard({ reference, workspace, shelf, pending, change, notify, view
       void paseo.agents.ref(reference).setMetadata({ [settledKey]: null, [snoozedUntilKey]: null });
     }
   }, [composers, shelf, reference, paseo]);
+  const [backgroundItems, setBackgroundItems] = React.useState<readonly {
+    id: string; kind: string; description: string | null; command?: string; startedAt: string;
+  }[]>([]);
+  React.useEffect(() => {
+    if (backgroundCount === 0) {
+      setBackgroundItems([]);
+      return;
+    }
+    return paseo.agents.ref(reference).backgroundWork.subscribe(setBackgroundItems, { onError: () => {} });
+  }, [backgroundCount > 0, reference, paseo]);
   if (!item) return null;
   const { colors } = view.theme;
   const selected = view.active.agent?.key === reference.key;
@@ -420,7 +430,18 @@ function ThreadCard({ reference, workspace, shelf, pending, change, notify, view
     </Pressable>
     {subagentsOpen && (subagents.length > 0 || backgroundCount > 0) && <View style={s.subagents}>
       {subagents.map(child => <SubagentRow key={child.key} reference={child} view={view} />)}
-      {backgroundCount > 0 && <Pressable accessibilityRole="button"
+      {backgroundItems.map(task => <Pressable key={task.id} accessibilityRole="button"
+        accessibilityLabel={(task.description ?? task.command ?? task.kind) + ", running"}
+        onPress={() => view.navigation.openAgent(reference)} style={s.subagentRow}>
+        <Icon name={task.command ? "Terminal" : "Activity"} size={12} color={colors.foregroundMuted} />
+        <Text numberOfLines={1} style={[s.small, s.grow, { color: colors.foregroundMuted }]}>
+          {task.description ?? task.command ?? task.kind}
+        </Text>
+        <Text style={[s.small, { color: colors.foregroundMuted }]}>
+          {Math.max(0, Math.floor((Date.now() - Date.parse(task.startedAt)) / 60000)) + "m"}
+        </Text>
+      </Pressable>)}
+      {backgroundCount > 0 && backgroundItems.length === 0 && <Pressable accessibilityRole="button"
         accessibilityLabel={backgroundCount + " background tasks, open thread"}
         onPress={() => view.navigation.openAgent(reference)} style={s.subagentRow}>
         <Icon name="Activity" size={12} color={colors.foregroundMuted} />
