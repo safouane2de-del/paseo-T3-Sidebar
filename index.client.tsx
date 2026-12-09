@@ -1,19 +1,63 @@
 import * as React from "react";
 import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import {
-  useAgent, useAgents, useHosts, usePaseo, useProject, useProjects, useWorkspace, useWorkspaces,
+  useAgent, useAgents, useComposers, useHosts, usePaseo, useProject, useProjects, useWorkspace, useWorkspaces,
   type AgentRef, type PluginClientContext, type PluginSidebarViewProps, type ProjectRef, type WorkspaceRef,
 } from "@getpaseo/plugin/client";
 import { Icon, copyText } from "@getpaseo/plugin/client/ui";
 import { dockNavigation, openAddProject, openNewChat, closeSidebar, navigateHistory } from "./client/web";
+import { projectBadgeColors } from "./client/project-color";
+import { pinFilled } from "./client/pin-icon";
 import { paseoLogo } from "./client/paseo-logo";
 import { providerIcons } from "./client/provider-icons";
 
 const settledKey = "thread-inbox.settled";
+const snoozedUntilKey = "thread-inbox.snoozedUntil";
 type Props = PluginSidebarViewProps;
 type Colors = Props["theme"]["colors"];
-type Shelf = "inbox" | "working" | "settled";
+type Shelf = "inbox" | "working" | "settled" | "snoozed";
+
+function snoozeChoices() {
+  const now = new Date();
+  const clock = (value: Date) => value.getHours() + ":" + String(value.getMinutes()).padStart(2, "0");
+  const next = (dayOffset: number, hours: number) => {
+    const value = new Date(now);
+    value.setDate(value.getDate() + dayOffset);
+    value.setHours(hours, 0, 0, 0);
+    return value;
+  };
+  const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const nextMonday = new Date(now);
+  nextMonday.setDate(nextMonday.getDate() + (((8 - nextMonday.getDay()) % 7) || 7));
+  nextMonday.setHours(9, 0, 0, 0);
+  const evening = next(0, 18);
+  const choices = [
+    { label: "In 1 hour (" + clock(new Date(now.getTime() + 3600e3)) + ")", until: new Date(now.getTime() + 3600e3).toISOString() },
+    { label: "In 3 hours (" + clock(new Date(now.getTime() + 3 * 3600e3)) + ")", until: new Date(now.getTime() + 3 * 3600e3).toISOString() },
+  ];
+  if (evening > now) choices.push({ label: "This evening (" + clock(evening) + ")", until: evening.toISOString() });
+  choices.push({ label: "Tomorrow (" + clock(next(1, 9)) + ")", until: next(1, 9).toISOString() });
+  choices.push({ label: "Next week (" + weekdays[nextMonday.getDay()] + " " + clock(nextMonday) + ")", until: nextMonday.toISOString() });
+  return choices;
+}
+
+function parseSnoozeDuration(input: string): number | null {
+  const match = /^(\d+(?:[.,]\d+)?)(m|min|h|hr|d)?$/.exec(input.trim().toLowerCase());
+  if (!match) return null;
+  const amount = Number(match[1].replace(",", "."));
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+  const factor = match[2] === "m" || match[2] === "min" ? 60e3 : match[2] === "d" ? 86400e3 : 3600e3;
+  return Math.round(amount * factor);
+}
 type Change = (reference: AgentRef, settled: boolean, title: string) => void;
+
+const hoveredThread = { key: null as string | null, listeners: new Set<(key: string | null) => void>() };
+
+function setHoveredThread(key: string | null) {
+  if (hoveredThread.key === key) return;
+  hoveredThread.key = key;
+  for (const listener of hoveredThread.listeners) listener(key);
+}
 
 function WorkingTime({ since }: { since: string | null }) {
   const [mounted] = React.useState(Date.now);
@@ -31,33 +75,116 @@ function WorkingTime({ since }: { since: string | null }) {
   </View>;
 }
 
-function ThreadRow({ reference, shelf, pending, change, view }: {
-  reference: AgentRef; shelf: Shelf; pending: boolean; change: Change; view: Props;
+function MenuRow({ label, colors, icon, danger, muted, chevron, disabled, highlight, onPress, onHoverIn }: {
+  label: string; colors: Colors; icon?: string; danger?: boolean; muted?: boolean; chevron?: boolean;
+  disabled?: boolean; highlight?: boolean; onPress: (top: number) => void; onHoverIn?: (top: number) => void;
+}) {
+  const [hover, setHover] = React.useState(false);
+  const rowRef = React.useRef<any>(null);
+  const hoverInRef = React.useRef(onHoverIn);
+  hoverInRef.current = onHoverIn;
+  const rowTop = () => {
+    const node = rowRef.current;
+    if (Platform.OS !== "web" || !node?.getBoundingClientRect) return 0;
+    return node.getBoundingClientRect().top;
+  };
+  React.useEffect(() => {
+    const node = rowRef.current;
+    if (Platform.OS !== "web" || !node?.addEventListener) return;
+    const enterHover = () => { setHover(true); if (hoverInRef.current) hoverInRef.current(rowTop()); };
+    const leaveHover = () => setHover(false);
+    node.addEventListener("pointerenter", enterHover);
+    node.addEventListener("pointerleave", leaveHover);
+    node.addEventListener("mouseenter", enterHover);
+    node.addEventListener("mouseleave", leaveHover);
+    return () => {
+      node.removeEventListener("pointerenter", enterHover);
+      node.removeEventListener("pointerleave", leaveHover);
+      node.removeEventListener("mouseenter", enterHover);
+      node.removeEventListener("mouseleave", leaveHover);
+    };
+  }, []);
+  return <View ref={rowRef}>
+    <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled}
+      onPress={() => onPress(rowTop())}
+      style={[s.menuItem, (hover || highlight === true) && { backgroundColor: colors.surface2 }]}>
+      {icon ? <Icon name={icon} size={14} color={danger ? colors.statusDanger : colors.foregroundMuted} /> : null}
+      <Text numberOfLines={1} style={{ flex: 1, fontSize: 13,
+        color: danger ? colors.statusDanger : muted ? colors.foregroundMuted : colors.foreground }}>{label}</Text>
+      {chevron ? <Icon name="ChevronRight" size={14} color={colors.foregroundMuted} /> : null}
+    </Pressable>
+  </View>;
+}
+
+function MenuDivider({ colors }: { colors: Colors }) {
+  return <View style={[s.menuDivider, { backgroundColor: colors.border }]} />;
+}
+
+function SubagentRow({ reference, view }: { reference: AgentRef; view: Props }) {
+  const { colors } = view.theme;
+  const agent = useAgent(reference);
+  if (!agent) return null;
+  const running = agent.attentionReason !== "error" && (agent.status === "running" || agent.status === "initializing");
+  const failed = agent.status === "error" || agent.attentionReason === "error";
+  const done = agent.status === "idle" && agent.attentionReason === "finished";
+  const label = running ? "Working" : failed ? "Failed" : done ? "Done" : "";
+  return <Pressable accessibilityRole="button"
+    accessibilityLabel={(agent.title || "Subagent") + (label ? ", " + label : "")}
+    onPress={() => view.navigation.openAgent(reference)} style={s.subagentRow}>
+    <Icon name="Bot" size={12} color={colors.foregroundMuted} />
+    <Text numberOfLines={1} style={[s.small, s.grow, { color: colors.foreground }]}>{agent.title || "Subagent"}</Text>
+    {label !== "" && <Text style={[s.small, { color: failed ? colors.statusDanger : running ? colors.accent : colors.statusSuccess }]}>{label}</Text>}
+  </Pressable>;
+}
+
+function ThreadRow({ reference, shelf, pending, change, notify, view }: {
+  reference: AgentRef; shelf: Shelf; pending: boolean; change: Change; notify: (message: string) => void; view: Props;
 }) {
   const agent = useAgent(reference);
   if (!agent) return null;
   const failed = agent.status === "error" || agent.attentionReason === "error";
   const done = agent.status === "idle" && agent.attentionReason === "finished";
+  const snoozeStored = agent.metadata?.[snoozedUntilKey];
   return <ThreadCard reference={reference} workspace={agent.workspace} shelf={shelf} pending={pending}
-    change={change} view={view} title={agent.title || "Untitled thread"} provider={agent.provider}
-    activity={agent.lastActivityAt} failed={failed} done={done} attention={agent.requiresAttention && !done} />;
+    change={change} notify={notify} view={view} title={agent.title || "Untitled thread"} provider={agent.provider}
+    activity={agent.lastActivityAt} failed={failed} done={done} attention={agent.requiresAttention && !done}
+    snoozedUntil={typeof snoozeStored === "string" ? snoozeStored : null}
+    backgroundCount={agent.backgroundWork?.count ?? 0} />;
 }
 
-function ThreadCard({ reference, workspace, shelf, pending, change, view, title, provider, activity,
-  failed, done, attention }: {
-  reference: AgentRef; workspace: WorkspaceRef; shelf: Shelf; pending: boolean; change: Change; view: Props;
+function ThreadCard({ reference, workspace, shelf, pending, change, notify, view, title, provider, activity,
+  failed, done, attention, snoozedUntil, backgroundCount }: {
+  reference: AgentRef; workspace: WorkspaceRef; shelf: Shelf; pending: boolean; change: Change;
+  notify: (message: string) => void; view: Props;
   title: string; provider: string; activity: string; failed: boolean; done: boolean; attention: boolean;
+  snoozedUntil: string | null; backgroundCount: number;
 }) {
   const item = useWorkspace(workspace);
   const hosts = useHosts();
   const [hover, setHover] = React.useState(false);
+  React.useEffect(() => {
+    const listener = (key: string | null) => setHover(key === reference.key);
+    hoveredThread.listeners.add(listener);
+    listener(hoveredThread.key);
+    return () => { hoveredThread.listeners.delete(listener); };
+  }, [reference.key]);
   const [menuOpen, setMenuOpen] = React.useState(false);
   const [menuPosition, setMenuPosition] = React.useState({ left: 8, top: 8 });
   const cardRef = React.useRef<any>(null);
   const [menuError, setMenuError] = React.useState("");
-  const [menuPage, setMenuPage] = React.useState<"main" | "rename" | "labels" | "archive">("main");
+  const [sheet, setSheet] = React.useState<"snooze" | "custom" | "labels" | "rename" | "archive" | null>(null);
+  const [sheetTop, setSheetTop] = React.useState(8);
   const [editValue, setEditValue] = React.useState("");
   const [menuBusy, setMenuBusy] = React.useState(false);
+  const [pinBusy, setPinBusy] = React.useState(false);
+  const [snoozeBusy, setSnoozeBusy] = React.useState(false);
+  const [subagentsOpen, setSubagentsOpen] = React.useState(false);
+  const subagents = useAgents({
+    where: (agent) => agent.status !== "closed" &&
+      (agent.parentAgent?.key === reference.key ||
+        agent.labels?.["paseo.parent-agent-id"] === reference.id),
+  });
+  const composers = useComposers({ agentId: reference.id });
   const paseo = usePaseo();
   React.useEffect(() => {
     const node = cardRef.current;
@@ -70,44 +197,204 @@ function ThreadCard({ reference, workspace, shelf, pending, change, view, title,
         top: Math.max(8, Math.min(event.clientY, window.innerHeight - 340)),
       });
       setMenuError("");
-      setMenuPage("main");
+      setSheet(null);
       setMenuOpen(true);
     };
+    const enterHover = () => setHoveredThread(reference.key);
+    const leaveHover = () => {
+      if (hoveredThread.key === reference.key) setHoveredThread(null);
+    };
     node.addEventListener("contextmenu", openMenu);
-    return () => node.removeEventListener("contextmenu", openMenu);
-  }, [item]);
+    node.addEventListener("pointerenter", enterHover);
+    node.addEventListener("pointerleave", leaveHover);
+    return () => {
+      node.removeEventListener("contextmenu", openMenu);
+      node.removeEventListener("pointerenter", enterHover);
+      node.removeEventListener("pointerleave", leaveHover);
+    };
+  }, [item, reference.key]);
+  React.useEffect(() => {
+    if (shelf !== "settled" && shelf !== "snoozed") return;
+    const composer = composers.find(entry => entry.context === "agent");
+    if (composer && composer.prompt.trim() !== "") {
+      void paseo.agents.ref(reference).setMetadata({ [settledKey]: null, [snoozedUntilKey]: null });
+    }
+  }, [composers, shelf, reference, paseo]);
+  const [backgroundItems, setBackgroundItems] = React.useState<readonly {
+    id: string; kind: string; description: string | null; command?: string; startedAt: string;
+  }[]>([]);
+  React.useEffect(() => {
+    if (backgroundCount === 0) {
+      setBackgroundItems([]);
+      return;
+    }
+    return paseo.agents.ref(reference).backgroundWork.subscribe(setBackgroundItems, { onError: () => {} });
+  }, [backgroundCount > 0, reference, paseo]);
   if (!item) return null;
   const { colors } = view.theme;
   const selected = view.active.agent?.key === reference.key;
   const working = shelf === "working";
   const settled = shelf === "settled";
-  const card = !settled && (working || done);
+  const snoozed = shelf === "snoozed";
+  const compactRow = settled || snoozed;
+  const card = !compactRow && (working || done);
   const brand = providerIcons[provider === "claude-code" ? "claude" : provider];
   const minutes = Math.max(0, Math.floor((Date.now() - Date.parse(activity)) / 60000));
   const age = !Number.isFinite(minutes) ? "" : minutes < 1 ? "now" : minutes < 60 ? minutes + "m" :
     minutes < 1440 ? Math.floor(minutes / 60) + "h" : Math.floor(minutes / 1440) + "d";
-  const status = settled ? "Settled" : failed ? "Failed" : working ? "Working" : done ? "Done" : attention ? "Needs attention" : age;
+  const status = settled ? "Settled" : snoozed ? "Snoozed" : failed ? "Failed" : working ? "Working" : done ? "Done" : attention ? "Needs attention" : age;
+  const snoozeRemaining = snoozedUntil == null ? 0 : Math.max(0, Date.parse(snoozedUntil) - Date.now());
+  const snoozeLabel = snoozeRemaining < 60e3 ? "now" : snoozeRemaining < 3600e3 ?
+    Math.ceil(snoozeRemaining / 60e3) + "m" : snoozeRemaining < 86400e3 ?
+    Math.ceil(snoozeRemaining / 3600e3) + "h" : Math.ceil(snoozeRemaining / 86400e3) + "d";
   const project = item.projectDisplayName;
+  const badge = projectBadgeColors(project);
   const host = hosts.find(entry => entry.serverId === reference.hostId)?.label ?? item.name;
-  const action = settled ? "Restore" : "Settle";
-  return <View ref={cardRef} style={[s.card, { backgroundColor: card || selected || hover ? colors.surface2 : colors.surface0 }]}>
+  const action = snoozed ? "Wake" : settled ? "Restore" : "Settle";
+  const flyoutMode = Platform.OS === "web" && !view.layout.compact;
+  const flyoutFitsRight = !flyoutMode || menuPosition.left + 444 <= window.innerWidth;
+  const openSheet = (next: "snooze" | "custom" | "labels" | "rename" | "archive", top: number) => {
+    if (flyoutMode) setSheetTop(Math.max(8, Math.min(top, window.innerHeight - 300)));
+    setSheet(next);
+  };
+  const clearSheet = () => setSheet(null);
+  const closeMenu = () => { setMenuOpen(false); setSheet(null); setMenuError(""); };
+  const applySnooze = async (until: string | null) => {
+    setMenuBusy(true); setMenuError("");
+    try { await paseo.agents.ref(reference).setMetadata({ [snoozedUntilKey]: until }); closeMenu(); }
+    catch (cause) { setMenuError(cause instanceof Error ? cause.message : String(cause)); }
+    finally { setMenuBusy(false); }
+  };
+  const errorNode = !!menuError && <Text accessibilityRole="alert" style={[s.message, { color: colors.statusDanger }]}>{menuError}</Text>;
+  const mainMenu = <>
+    <MenuRow colors={colors} disabled={menuBusy} onHoverIn={flyoutMode ? clearSheet : undefined}
+      label={item.pinnedAt ? "Unpin workspace" : "Pin workspace"}
+      onPress={async () => {
+        setMenuBusy(true); setMenuError("");
+        try { await paseo.workspaces.ref(workspace).setPinned(!item.pinnedAt); closeMenu(); }
+        catch (cause) { setMenuError(cause instanceof Error ? cause.message : String(cause)); }
+        finally { setMenuBusy(false); }
+      }} />
+    <MenuRow colors={colors} disabled={pending || menuBusy} onHoverIn={flyoutMode ? clearSheet : undefined}
+      label={snoozed ? "Wake thread" : settled ? "Restore thread" : "Settle thread"}
+      onPress={() => {
+        if (snoozed) { void applySnooze(null); return; }
+        closeMenu(); change(reference, !settled, title);
+      }} />
+    <MenuRow colors={colors} chevron highlight={sheet === "snooze"} label="Snooze"
+      onHoverIn={flyoutMode ? top => openSheet("snooze", top) : undefined}
+      onPress={top => {
+        if (flyoutMode && sheet === "snooze") { setSheet(null); return; }
+        openSheet("snooze", top);
+      }} />
+    <MenuDivider colors={colors} />
+    <MenuRow colors={colors} disabled={menuBusy} label="Copy path" onHoverIn={flyoutMode ? clearSheet : undefined}
+      onPress={async () => {
+        setMenuBusy(true); setMenuError("");
+        try { await copyText(item.directory); closeMenu(); }
+        catch (cause) { setMenuError(cause instanceof Error ? cause.message : String(cause)); }
+        finally { setMenuBusy(false); }
+      }} />
+    <MenuRow colors={colors} chevron highlight={sheet === "rename"} label="Rename workspace"
+      onHoverIn={flyoutMode ? top => { setEditValue(item.title ?? item.name); openSheet("rename", top); } : undefined}
+      onPress={top => { setEditValue(item.title ?? item.name); openSheet("rename", top); }} />
+    <MenuRow colors={colors} chevron highlight={sheet === "labels"} label="Labels"
+      onHoverIn={flyoutMode ? top => { setEditValue(""); openSheet("labels", top); } : undefined}
+      onPress={top => { setEditValue(""); openSheet("labels", top); }} />
+    <MenuDivider colors={colors} />
+    <MenuRow colors={colors} chevron danger icon="Trash2" highlight={sheet === "archive"} label="Archive workspace"
+      onHoverIn={flyoutMode ? top => openSheet("archive", top) : undefined}
+      onPress={top => openSheet("archive", top)} />
+  </>;
+  const snoozeSheet = <>
+    <Text style={[s.message, { color: colors.foregroundMuted }]}>Hide this chat until</Text>
+    {snoozeChoices().map(choice =>
+      <MenuRow key={choice.label} colors={colors} disabled={menuBusy} label={choice.label}
+        onPress={() => { void applySnooze(choice.until); }} />)}
+    <MenuDivider colors={colors} />
+    <Pressable accessibilityRole="button" accessibilityLabel="Custom snooze"
+      onPress={() => { setEditValue(""); setMenuError(""); setSheet("custom"); }}
+      style={[s.menuPrimary, { backgroundColor: colors.accent }]}>
+      <Text style={{ color: colors.accentForeground, fontWeight: "600" }}>Custom…</Text>
+    </Pressable>
+  </>;
+  const customSheet = <>
+    <Text style={[s.message, { color: colors.foregroundMuted }]}>Snooze for</Text>
+    <TextInput accessibilityLabel="Custom duration" value={editValue} onChangeText={setEditValue} autoFocus
+      placeholder="45m, 2h, 1d" placeholderTextColor={colors.foregroundMuted} autoCorrect={false} autoCapitalize="none"
+      style={[s.menuInput, { color: colors.foreground, borderColor: colors.border }]} />
+    <Pressable accessibilityRole="button" accessibilityLabel="Start snooze" disabled={menuBusy}
+      onPress={() => {
+        const duration = parseSnoozeDuration(editValue);
+        if (duration == null) { setMenuError("Use a duration like 45m, 2h or 1d"); return; }
+        void applySnooze(new Date(Date.now() + duration).toISOString());
+      }}
+      style={[s.menuPrimary, { backgroundColor: colors.accent, opacity: menuBusy ? 0.6 : 1 }]}>
+      <Text style={{ color: colors.accentForeground, fontWeight: "600" }}>Snooze</Text>
+    </Pressable>
+  </>;
+  const labelsSheet = <>
+    <Text style={[s.message, { color: colors.foregroundMuted }]}>Current workspace labels</Text>
+    {item.labels.map(label => <MenuRow key={label} colors={colors} disabled={menuBusy} label={"Remove " + label}
+      onPress={async () => {
+        setMenuBusy(true); setMenuError("");
+        try { await paseo.workspaces.ref(workspace).setLabel(label, { assigned: false }); }
+        catch (cause) { setMenuError(cause instanceof Error ? cause.message : String(cause)); }
+        finally { setMenuBusy(false); }
+      }} />)}
+    <TextInput accessibilityLabel="New label" placeholder="Add label" placeholderTextColor={colors.foregroundMuted}
+      value={editValue} onChangeText={setEditValue} style={[s.menuInput, { color: colors.foreground, borderColor: colors.border }]} />
+    <MenuRow colors={colors} disabled={menuBusy || !editValue.trim()} label="Add label"
+      onPress={async () => {
+        setMenuBusy(true); setMenuError("");
+        try { await paseo.workspaces.ref(workspace).setLabel(editValue.trim(), { assigned: true }); setEditValue(""); }
+        catch (cause) { setMenuError(cause instanceof Error ? cause.message : String(cause)); }
+        finally { setMenuBusy(false); }
+      }} />
+  </>;
+  const renameSheet = <>
+    <Text style={[s.message, { color: colors.foregroundMuted }]}>Workspace name</Text>
+    <TextInput accessibilityLabel="Workspace name" value={editValue} onChangeText={setEditValue} autoFocus
+      style={[s.menuInput, { color: colors.foreground, borderColor: colors.border }]} />
+    <MenuRow colors={colors} disabled={menuBusy || !editValue.trim()} label="Save"
+      onPress={async () => {
+        setMenuBusy(true); setMenuError("");
+        try { await paseo.workspaces.ref(workspace).setTitle(editValue.trim()); closeMenu(); }
+        catch (cause) { setMenuError(cause instanceof Error ? cause.message : String(cause)); }
+        finally { setMenuBusy(false); }
+      }} />
+  </>;
+  const archiveSheet = <>
+    <Text style={[s.message, { color: colors.foreground }]}>Archive this workspace and its chats?</Text>
+    <MenuRow colors={colors} danger disabled={menuBusy} label="Archive workspace"
+      onPress={async () => {
+        setMenuBusy(true); setMenuError("");
+        try { await paseo.workspaces.ref(workspace).archive(); closeMenu(); }
+        catch (cause) { setMenuError(cause instanceof Error ? cause.message : String(cause)); }
+        finally { setMenuBusy(false); }
+      }} />
+  </>;
+  const sheetNode = sheet === "snooze" ? snoozeSheet : sheet === "custom" ? customSheet
+    : sheet === "labels" ? labelsSheet : sheet === "rename" ? renameSheet : archiveSheet;
+  return <View ref={cardRef} style={[s.card, { backgroundColor: selected || hover ? colors.surface2 : colors.surface0 }]}>
     <Pressable accessibilityRole="button" accessibilityLabel={[title, project, provider, status].join(", ")}
       accessibilityState={{ selected }} onPress={() => view.navigation.openAgent(reference)}
-      onLongPress={() => { if (Platform.OS !== "web") { setMenuError(""); setMenuPage("main"); setMenuOpen(true); } }}
-      onHoverIn={() => setHover(true)} onHoverOut={() => setHover(false)}
-      style={{ paddingHorizontal: 10, paddingVertical: settled ? 5 : 8 }}>
+      onLongPress={() => { if (Platform.OS !== "web") { setMenuError(""); setSheet(null); setMenuOpen(true); } }}
+      style={{ paddingHorizontal: 10, paddingVertical: compactRow ? 5 : 8 }}>
       <View style={s.line}>
-        {settled || card ? <View style={[s.initials, { backgroundColor: settled ? colors.surface2 : "#38232c" }]}>
-          <Text style={{ fontSize: 9, fontWeight: "700", color: settled ? colors.foregroundMuted : "#ff708c" }}>
+        <View style={[s.initials, { backgroundColor: compactRow ? colors.surface2 : badge.background }]}>
+          <Text style={{ fontSize: 9, fontWeight: "700", color: compactRow ? colors.foregroundMuted : badge.foreground }}>
             {project.slice(0, 2).toUpperCase()}
           </Text>
-        </View> : <Icon name="Folder" size={12} color={colors.foregroundMuted} />}
-        {settled ? <View style={s.grow}>
+        </View>
+        {item.pinnedAt && <Icon icon={pinFilled} size={11} color={colors.foregroundMuted} />}
+        {compactRow ? <View style={s.grow}>
           <Text numberOfLines={1} style={{ fontSize: 13, fontWeight: selected ? "600" : "400", color: colors.foreground }}>{title}</Text>
           <Text numberOfLines={1} style={[s.small, { color: colors.foregroundMuted }]}>{project}</Text>
         </View> : <Text numberOfLines={1} style={[s.small, s.grow, { color: colors.foregroundMuted }]}>{project}</Text>}
-        <View style={{ marginRight: 25 }}>
+        <View style={{ marginRight: hover || Platform.OS !== "web" ? 56 : 0 }}>
           {settled ? <Text style={[s.small, { color: colors.foregroundMuted }]}>{age}</Text> :
+            snoozed ? <Text style={[s.small, { color: colors.foregroundMuted }]}>{snoozeLabel}</Text> :
             failed ? <Icon name="CircleX" size={14} color={colors.statusDanger} /> :
             working ? <WorkingTime since={item.status === "running" ? item.statusEnteredAt : null} /> :
             done ? <View style={s.status}>
@@ -118,102 +405,108 @@ function ThreadCard({ reference, workspace, shelf, pending, change, view, title,
             <Text style={[s.small, { color: colors.foregroundMuted }]}>{age}</Text>}
         </View>
       </View>
-      {!settled && <>
+      {!compactRow && <>
         <Text numberOfLines={1} style={[s.title, { color: colors.foreground, fontWeight: selected || done ? "600" : "400" }]}>{title}</Text>
         <View style={[s.line, { minHeight: 16 }]}>
           {card && <Icon name="Server" size={13} color={colors.foregroundMuted} />}
           <Text numberOfLines={1} style={[s.small, s.grow, { color: colors.foregroundMuted }]}>
             {card ? host : item.branch ? "\u2442  " + item.branch : item.name}
           </Text>
+          {subagents.length > 0 && <Pressable accessibilityRole="button"
+            accessibilityLabel={subagents.length + " subagents"}
+            accessibilityState={{ expanded: subagentsOpen }}
+            onPress={() => setSubagentsOpen(open => !open)}
+            style={[s.chip, { backgroundColor: colors.surface2 }]}>
+            <Icon name="Bot" size={10} color={colors.foregroundMuted} />
+            <Text style={{ fontSize: 10, fontWeight: "600", color: colors.foreground }}>{subagents.length}</Text>
+          </Pressable>}
+          {backgroundCount > 0 && <Pressable accessibilityRole="button"
+            accessibilityLabel={backgroundCount + " background tasks"}
+            accessibilityState={{ expanded: subagentsOpen }}
+            onPress={() => setSubagentsOpen(open => !open)}
+            style={[s.chip, { backgroundColor: colors.surface2 }]}>
+            <Icon name="Activity" size={10} color={colors.foregroundMuted} />
+            <Text style={{ fontSize: 10, fontWeight: "600", color: colors.foreground }}>{backgroundCount}</Text>
+          </Pressable>}
           <View accessibilityRole="image" accessibilityLabel={provider}>
             <Icon icon={brand ?? "Bot"} size={15} color={colors.foregroundMuted} />
           </View>
         </View>
       </>}
     </Pressable>
-    <Modal transparent visible={menuOpen} animationType="fade" onRequestClose={() => setMenuOpen(false)}>
+    {subagentsOpen && (subagents.length > 0 || backgroundCount > 0) && <View style={s.subagents}>
+      {subagents.map(child => <SubagentRow key={child.key} reference={child} view={view} />)}
+      {backgroundItems.map(task => <Pressable key={task.id} accessibilityRole="button"
+        accessibilityLabel={(task.description ?? task.command ?? task.kind) + ", running"}
+        onPress={() => view.navigation.openAgent(reference)} style={s.subagentRow}>
+        <Icon name={task.command ? "Terminal" : "Activity"} size={12} color={colors.foregroundMuted} />
+        <Text numberOfLines={1} style={[s.small, s.grow, { color: colors.foregroundMuted }]}>
+          {task.description ?? task.command ?? task.kind}
+        </Text>
+        <Text style={[s.small, { color: colors.foregroundMuted }]}>
+          {Math.max(0, Math.floor((Date.now() - Date.parse(task.startedAt)) / 60000)) + "m"}
+        </Text>
+      </Pressable>)}
+      {backgroundCount > 0 && backgroundItems.length === 0 && <Pressable accessibilityRole="button"
+        accessibilityLabel={backgroundCount + " background tasks, open thread"}
+        onPress={() => view.navigation.openAgent(reference)} style={s.subagentRow}>
+        <Icon name="Activity" size={12} color={colors.foregroundMuted} />
+        <Text style={[s.small, s.grow, { color: colors.foregroundMuted }]}>
+          {backgroundCount} background task{backgroundCount === 1 ? "" : "s"} running
+        </Text>
+        <Icon name="ChevronRight" size={12} color={colors.foregroundMuted} />
+      </Pressable>}
+    </View>}
+    <Modal transparent visible={menuOpen} animationType="fade" onRequestClose={closeMenu}>
       <View style={s.menuBackdrop}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Close chat menu" onPress={() => setMenuOpen(false)} style={s.menuDismiss} />
-        <View accessibilityViewIsModal style={[s.menu, Platform.OS === "web" ? { position: "absolute", left: menuPosition.left, top: menuPosition.top } : null, { backgroundColor: colors.surface2, borderColor: colors.border }]}>
-          {menuPage === "main" && <>
-            <Pressable accessibilityRole="button" style={s.menuItem} disabled={pending}
-              onPress={() => { setMenuOpen(false); change(reference, !settled, title); }}>
-              <Text style={{ color: colors.foreground }}>{settled ? "Restore thread" : "Settle thread"}</Text>
-            </Pressable>
-            <Pressable accessibilityRole="button" style={s.menuItem} disabled={menuBusy} onPress={async () => {
-              setMenuBusy(true); setMenuError("");
-              try { await copyText(item.directory); setMenuOpen(false); }
-              catch (cause) { setMenuError(cause instanceof Error ? cause.message : String(cause)); }
-              finally { setMenuBusy(false); }
-            }}><Text style={{ color: colors.foreground }}>Copy path</Text></Pressable>
-            <Pressable accessibilityRole="button" style={s.menuItem} onPress={() => {
-              setEditValue(item.title ?? item.name); setMenuError(""); setMenuPage("rename");
-            }}><Text style={{ color: colors.foreground }}>Rename workspace</Text></Pressable>
-            <Pressable accessibilityRole="button" style={s.menuItem} disabled={menuBusy} onPress={async () => {
-              setMenuBusy(true); setMenuError("");
-              try { await paseo.workspaces.ref(workspace).setPinned(!item.pinnedAt); setMenuOpen(false); }
-              catch (cause) { setMenuError(cause instanceof Error ? cause.message : String(cause)); }
-              finally { setMenuBusy(false); }
-            }}><Text style={{ color: colors.foreground }}>{item.pinnedAt ? "Unpin workspace" : "Pin workspace"}</Text></Pressable>
-            <Pressable accessibilityRole="button" style={s.menuItem} onPress={() => {
-              setEditValue(""); setMenuError(""); setMenuPage("labels");
-            }}><Text style={{ color: colors.foreground }}>Labels</Text></Pressable>
-            <Pressable accessibilityRole="button" style={s.menuItem} onPress={() => {
-              setMenuError(""); setMenuPage("archive");
-            }}><Text style={{ color: colors.foreground }}>Archive workspace</Text></Pressable>
-          </>}
-          {menuPage === "rename" && <>
-            <Text style={[s.message, { color: colors.foregroundMuted }]}>Workspace name</Text>
-            <TextInput accessibilityLabel="Workspace name" value={editValue} onChangeText={setEditValue}
-              autoFocus style={[s.menuInput, { color: colors.foreground, borderColor: colors.border }]} />
-            <Pressable accessibilityRole="button" accessibilityLabel="Save workspace name" style={s.menuItem}
-              disabled={menuBusy || !editValue.trim()} onPress={async () => {
-                setMenuBusy(true); setMenuError("");
-                try { await paseo.workspaces.ref(workspace).setTitle(editValue.trim()); setMenuOpen(false); }
-                catch (cause) { setMenuError(cause instanceof Error ? cause.message : String(cause)); }
-                finally { setMenuBusy(false); }
-              }}><Text style={{ color: colors.foreground }}>Save</Text></Pressable>
-          </>}
-          {menuPage === "labels" && <>
-            <Text style={[s.message, { color: colors.foregroundMuted }]}>Current workspace labels</Text>
-            {item.labels.map(label => <Pressable key={label} accessibilityRole="button" style={s.menuItem}
-              disabled={menuBusy} onPress={async () => {
-                setMenuBusy(true); setMenuError("");
-                try { await paseo.workspaces.ref(workspace).setLabel(label, { assigned: false }); }
-                catch (cause) { setMenuError(cause instanceof Error ? cause.message : String(cause)); }
-                finally { setMenuBusy(false); }
-              }}><Text style={{ color: colors.foreground }}>Remove {label}</Text></Pressable>)}
-            <TextInput accessibilityLabel="New label" placeholder="Add label" placeholderTextColor={colors.foregroundMuted}
-              value={editValue} onChangeText={setEditValue} style={[s.menuInput, { color: colors.foreground, borderColor: colors.border }]} />
-            <Pressable accessibilityRole="button" style={s.menuItem} disabled={menuBusy || !editValue.trim()} onPress={async () => {
-              setMenuBusy(true); setMenuError("");
-              try { await paseo.workspaces.ref(workspace).setLabel(editValue.trim(), { assigned: true }); setEditValue(""); }
-              catch (cause) { setMenuError(cause instanceof Error ? cause.message : String(cause)); }
-              finally { setMenuBusy(false); }
-            }}><Text style={{ color: colors.foreground }}>Add label</Text></Pressable>
-          </>}
-          {menuPage === "archive" && <>
-            <Text style={[s.message, { color: colors.foreground }]}>Archive this workspace and its chats?</Text>
-            <Pressable accessibilityRole="button" style={s.menuItem} disabled={menuBusy} onPress={async () => {
-              setMenuBusy(true); setMenuError("");
-              try { await paseo.workspaces.ref(workspace).archive(); setMenuOpen(false); }
-              catch (cause) { setMenuError(cause instanceof Error ? cause.message : String(cause)); }
-              finally { setMenuBusy(false); }
-            }}><Text style={{ color: colors.statusDanger }}>Archive workspace</Text></Pressable>
-          </>}
-          {!!menuError && <Text accessibilityRole="alert" style={[s.message, { color: colors.statusDanger }]}>{menuError}</Text>}
-          <Pressable accessibilityRole="button" style={s.menuItem} onPress={() => setMenuOpen(false)}>
-            <Text style={{ color: colors.foregroundMuted }}>Cancel</Text>
-          </Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel="Close chat menu" onPress={closeMenu} style={s.menuDismiss} />
+        <View accessibilityViewIsModal
+          style={[s.menuPanel, { backgroundColor: colors.surface1, borderColor: colors.border },
+            flyoutMode ? { position: "absolute", left: menuPosition.left, top: menuPosition.top } : { alignSelf: "center" }]}>
+          {flyoutMode || !sheet ? mainMenu : sheetNode}
+          {(!flyoutMode || !sheet) && errorNode}
+          {!flyoutMode && <MenuRow colors={colors} muted label="Cancel" onPress={closeMenu} />}
         </View>
+        {flyoutMode && sheet && <View
+          style={[s.menuPanel, { backgroundColor: colors.surface1, borderColor: colors.border },
+            { position: "absolute", top: sheetTop,
+              left: flyoutFitsRight ? menuPosition.left + 222 : Math.max(8, menuPosition.left - 222) }]}>
+          {sheetNode}
+          {errorNode}
+        </View>}
       </View>
     </Modal>
-    <Pressable accessibilityRole="button" accessibilityLabel={action + " " + title}
-      onHoverIn={() => setHover(true)} onHoverOut={() => setHover(false)}
-      disabled={pending} onPress={() => change(reference, !settled, title)}
-      style={[s.action, { opacity: pending ? 0.45 : 1 }]}>
-      <Icon name={settled ? "Undo2" : "Check"} size={14} color={colors.foregroundMuted} />
-    </Pressable>
+    {(hover || Platform.OS !== "web") && <>
+      <Pressable accessibilityRole="button" accessibilityLabel={(item.pinnedAt ? "Unpin " : "Pin ") + title}
+        disabled={pinBusy} onPress={async () => {
+          setPinBusy(true);
+          try { await paseo.workspaces.ref(workspace).setPinned(!item.pinnedAt); }
+          catch (cause) {
+            notify("Could not " + (item.pinnedAt ? "unpin " : "pin ") + title + ". " +
+              (cause instanceof Error ? cause.message : String(cause)));
+          }
+          finally { setPinBusy(false); }
+        }}
+        style={[s.action, s.actionPin, { opacity: pinBusy ? 0.45 : 1 }]}>
+        <Icon icon={item.pinnedAt ? pinFilled : "Pin"} size={14} color={colors.foregroundMuted} />
+      </Pressable>
+      <Pressable accessibilityRole="button" accessibilityLabel={action + " " + title}
+        disabled={pending || snoozeBusy} onPress={async () => {
+          if (!snoozed) {
+            change(reference, !settled, title);
+            return;
+          }
+          setSnoozeBusy(true);
+          try { await paseo.agents.ref(reference).setMetadata({ [snoozedUntilKey]: null }); }
+          catch (cause) {
+            notify("Could not wake " + title + ". " + (cause instanceof Error ? cause.message : String(cause)));
+          }
+          finally { setSnoozeBusy(false); }
+        }}
+        style={[s.action, { opacity: pending || snoozeBusy ? 0.45 : 1 }]}>
+        <Icon name={snoozed ? "AlarmClock" : settled ? "Undo2" : "Check"} size={14} color={colors.foregroundMuted} />
+      </Pressable>
+    </>}
   </View>;
 }
 
@@ -264,11 +557,37 @@ function ShelfButton({ label, count, open, toggle, view }: {
   const { colors } = view.theme;
   return <Pressable accessibilityRole="button" accessibilityLabel={label + ", " + count}
     accessibilityState={{ expanded: open }} onPress={toggle}
-    style={[s.toggle, { minHeight: view.layout.compact ? 44 : 36, borderColor: colors.border }]}>
+    style={[s.toggle, { minHeight: view.layout.compact ? 44 : 36, borderColor: colors.border, backgroundColor: colors.surface0 }]}>
     <Text style={[s.label, s.grow, { color: colors.foregroundMuted }]}>{label}</Text>
     <Text style={[s.label, { color: colors.foregroundMuted }]}>{count}</Text>
     <Icon name={open ? "ChevronDown" : "ChevronRight"} size={12} color={colors.foregroundMuted} />
   </Pressable>;
+}
+
+function ThreadGroup({ project, bracket, colors, children }: {
+  project?: ProjectRef; bracket: boolean; colors: Colors; children: React.ReactNode;
+}) {
+  if (!bracket) return <>{children}</>;
+  return project ? <ProjectGroupBracket project={project} colors={colors}>{children}</ProjectGroupBracket>
+    : <BracketGroup color={colors.border}>{children}</BracketGroup>;
+}
+
+function ProjectGroupBracket({ project, colors, children }: {
+  project: ProjectRef; colors: Colors; children: React.ReactNode;
+}) {
+  const item = useProject(project);
+  return <BracketGroup color={item ? projectBadgeColors(item.displayName).background : colors.border}>
+    {children}
+  </BracketGroup>;
+}
+
+function BracketGroup({ color, children }: { color: string; children: React.ReactNode }) {
+  return <View style={s.group}>
+    <View style={[s.bracketRail, { backgroundColor: color }]} />
+    <View style={[s.bracketStub, s.bracketTop, { backgroundColor: color }]} />
+    <View style={[s.bracketStub, s.bracketBottom, { backgroundColor: color }]} />
+    {children}
+  </View>;
 }
 
 function Inbox(view: Props) {
@@ -282,6 +601,23 @@ function Inbox(view: Props) {
   const [projectSearch, setProjectSearch] = React.useState("");
   const [workingOpen, setWorkingOpen] = React.useState(true);
   const [settledOpen, setSettledOpen] = React.useState(true);
+  const [snoozedOpen, setSnoozedOpen] = React.useState(false);
+  const [, setSnoozeTick] = React.useState(0);
+  React.useEffect(() => {
+    const timer = setInterval(() => setSnoozeTick(value => value + 1), 30000);
+    return () => clearInterval(timer);
+  }, []);
+  const revivedAgents = useAgents({
+    where: (agent) => !agent.background &&
+      (agent.metadata?.[settledKey] === true || typeof agent.metadata?.[snoozedUntilKey] === "string") &&
+      agent.status === "running" &&
+      Date.now() - Date.parse(agent.lastActivityAt ?? "") < 60000,
+  });
+  React.useEffect(() => {
+    for (const reference of revivedAgents) {
+      void paseo.agents.ref(reference).setMetadata({ [settledKey]: null, [snoozedUntilKey]: null });
+    }
+  }, [revivedAgents, paseo]);
   const [error, setError] = React.useState("");
   const [pending, setPending] = React.useState<ReadonlyMap<string, boolean>>(new Map());
   const locks = React.useRef(new Set<string>());
@@ -303,6 +639,10 @@ function Inbox(view: Props) {
     return lookup;
   }, [workspaceGroups]);
   const isSettled = (key: string, stored: unknown) => pending.get(key) ?? (stored === true);
+  const isSnoozed = (stored: unknown) => {
+    const until = typeof stored === "string" ? Date.parse(stored) : Number.NaN;
+    return Number.isFinite(until) && until > Date.now();
+  };
   const shelves = useAgents({
     where: agent => !agent.background
       && (!query || (agent.title || "Untitled thread").toLowerCase().includes(query))
@@ -314,17 +654,28 @@ function Inbox(view: Props) {
       return pinOrder || right.createdAt.localeCompare(left.createdAt);
     },
     groupBy: agent => {
+      if (isSnoozed(agent.metadata?.[snoozedUntilKey])) return "snoozed";
       if (isSettled(agent.ref.key, agent.metadata?.[settledKey])) {
         return "settled:" + (projectByWorkspace.get(agent.workspace.key) ?? "");
       }
       if (agent.attentionReason !== "error" && (agent.status === "running" || agent.status === "initializing")) return "working";
-      return "inbox";
+      return "inbox:" + (projectByWorkspace.get(agent.workspace.key) ?? "");
     },
   });
 
   function closePicker() {
     setPicker(false);
     setProjectSearch("");
+  }
+
+  function closeSidebarView() {
+    if (Platform.OS !== "web" || !closeSidebar()) view.dismiss();
+  }
+
+  function openHome() {
+    if (openNewChat()) return;
+    if (selectedProject) view.navigation.openProject(selectedProject);
+    else setError("Enable New workspace in Settings > Sidebar to open the home screen.");
   }
 
   const change: Change = async (agent, settled, title) => {
@@ -350,27 +701,61 @@ function Inbox(view: Props) {
   const workingCount = shelves.find(group => group.key === "working")?.items.length ?? 0;
   const settledGroups = shelves.filter(group => group.key.startsWith("settled:"));
   const settledCount = settledGroups.reduce((total, group) => total + group.items.length, 0);
+  const snoozedCount = shelves.find(group => group.key === "snoozed")?.items.length ?? 0;
   const chatsByProject = new Map(settledGroups.map(group => [group.key.slice("settled:".length), group.items]));
   const projectKeys = new Set(projects.map(project => project.key));
   const otherSettledChats = settledGroups.flatMap(group =>
     projectKeys.has(group.key.slice("settled:".length)) ? [] : group.items);
   const renderChat = (reference: AgentRef, shelf: Shelf) =>
-    <ThreadRow key={reference.key} reference={reference} shelf={shelf} pending={pending.has(reference.key)} change={change} view={view} />;
-  const rows = (shelf: "inbox" | "working") => shelves.find(group => group.key === shelf)?.items.map(reference =>
+    <ThreadRow key={reference.key} reference={reference} shelf={shelf} pending={pending.has(reference.key)} change={change} notify={setError} view={view} />;
+  const rows = (shelf: "inbox" | "working" | "snoozed") => shelves.find(group => group.key === shelf)?.items.map(reference =>
     renderChat(reference, shelf));
+  const inboxGroups = shelves
+    .filter(group => group.key.startsWith("inbox:"))
+    .map(group => [group.key.slice("inbox:".length), group.items] as const);
+
+  const compactSections: React.ReactNode[] = [];
+  const compactSticky: number[] = [];
+  if (view.layout.compact) {
+    compactSections.push(<View key="inbox">
+      {inboxGroups.map(([projectKey, members]) =>
+        <ThreadGroup key={projectKey} project={projects.find(entry => entry.key === projectKey)}
+          colors={colors} bracket={members.length > 1}>
+          {members.map(reference => renderChat(reference, "inbox"))}
+        </ThreadGroup>)}
+      {query && shelves.length === 0 ? <Text style={[s.message, { color: colors.foregroundMuted }]}>No matching chats</Text> : null}
+    </View>);
+    if (workingCount > 0) {
+      compactSticky.push(compactSections.length);
+      compactSections.push(<ShelfButton key="working" label="Working" count={workingCount} open={workingOpen}
+        toggle={() => setWorkingOpen(open => !open)} view={view} />);
+      if (workingOpen) compactSections.push(<View key="working-body">{rows("working")}</View>);
+    }
+    compactSticky.push(compactSections.length);
+    compactSections.push(<ShelfButton key="settled" label="Settled" count={settledCount} open={settledOpen}
+      toggle={() => setSettledOpen(open => !open)} view={view} />);
+    if (settledOpen) compactSections.push(<View key="settled-body">
+      {projects.map(project => <SettledProject key={project.key} project={project}
+        chats={chatsByProject.get(project.key) ?? []} colors={colors} searching={query !== ""}
+        renderChat={reference => renderChat(reference, "settled")} />)}
+      {otherSettledChats.map(reference => renderChat(reference, "settled"))}
+      {projects.length === 0 && settledCount === 0 &&
+        <Text style={[s.message, { color: colors.foregroundMuted }]}>No projects yet</Text>}
+    </View>);
+    if (snoozedCount > 0) {
+      compactSticky.push(compactSections.length);
+      compactSections.push(<ShelfButton key="snoozed" label="Snoozed" count={snoozedCount} open={snoozedOpen}
+        toggle={() => setSnoozedOpen(open => !open)} view={view} />);
+      if (snoozedOpen) compactSections.push(<View key="snoozed-body">{rows("snoozed")}</View>);
+    }
+  }
 
   return <View testID="thread-inbox-layout" style={[s.panel, { backgroundColor: colors.surface0 }]}>
-    <View style={s.header}>
-      <Pressable accessibilityRole="button" accessibilityLabel="Close sidebar" style={s.iconButton}
-        onPress={() => { if (Platform.OS !== "web" || !closeSidebar()) view.dismiss(); }}>
+    {!view.layout.compact && <View style={s.header}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Close sidebar" style={s.iconButton} onPress={closeSidebarView}>
         <Icon name="PanelLeftClose" size={16} color={colors.foregroundMuted} />
       </Pressable>
-      <Pressable accessibilityRole="button" accessibilityLabel="Go to Paseo home" style={s.brand}
-        onPress={() => {
-          if (openNewChat()) return;
-          if (selectedProject) view.navigation.openProject(selectedProject);
-          else setError("Enable New workspace in Settings > Sidebar to open the home screen.");
-        }}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Go to Paseo home" style={s.brand} onPress={openHome}>
         <Icon icon={paseoLogo} size={21} color={colors.foreground} />
         <Text style={{fontSize:15, fontWeight:"600", color:colors.foreground}}>Paseo</Text>
       </Pressable>
@@ -380,8 +765,16 @@ function Inbox(view: Props) {
         <Pressable accessibilityRole="button" accessibilityLabel="Go forward" style={s.iconButton}
           onPress={() => navigateHistory("forward")}><Icon name="ArrowRight" size={15} color={colors.foregroundMuted} /></Pressable>
       </>}
-    </View>
+    </View>}
     <View style={s.toolbar}>
+      {view.layout.compact && <>
+        <Pressable accessibilityRole="button" accessibilityLabel="Close sidebar" style={s.iconButton} onPress={closeSidebarView}>
+          <Icon name="PanelLeftClose" size={16} color={colors.foregroundMuted} />
+        </Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel="Go to Paseo home" style={s.iconButton} onPress={openHome}>
+          <Icon icon={paseoLogo} size={21} color={colors.foreground} />
+        </Pressable>
+      </>}
       <View style={[s.search, { backgroundColor: colors.surface2 }, searchFocused && { borderColor: colors.accent }]}>
         <Icon name="Search" size={14} color={colors.foregroundMuted} />
         <TextInput accessibilityLabel="Search chats" placeholder="Search" value={search} onChangeText={setSearch}
@@ -436,24 +829,37 @@ function Inbox(view: Props) {
         </Text>}
       </ScrollView>
     </View>}
-    <ScrollView style={s.grow} contentContainerStyle={s.list} keyboardShouldPersistTaps="handled">
-      {rows("inbox")}
-      {query && shelves.length === 0 ? <Text style={[s.message, { color: colors.foregroundMuted }]}>No matching chats</Text> : null}
-    </ScrollView>
-    {!!error && <Text accessibilityRole="alert" style={[s.message, { color: colors.statusDanger }]}>{error}</Text>}
-    {workingCount > 0 && <>
-      <ShelfButton label="Working" count={workingCount} open={workingOpen} toggle={() => setWorkingOpen(open => !open)} view={view} />
-      {workingOpen && <ScrollView style={s.drawer} contentContainerStyle={s.list}>{rows("working")}</ScrollView>}
+    {view.layout.compact ? <ScrollView style={s.grow} stickyHeaderIndices={compactSticky}
+        contentContainerStyle={s.list} keyboardShouldPersistTaps="handled">
+      {compactSections}
+    </ScrollView> : <>
+      <ScrollView style={s.grow} contentContainerStyle={s.list} keyboardShouldPersistTaps="handled">
+        {inboxGroups.map(([projectKey, members]) =>
+          <ThreadGroup key={projectKey} project={projects.find(entry => entry.key === projectKey)}
+            colors={colors} bracket={members.length > 1}>
+            {members.map(reference => renderChat(reference, "inbox"))}
+          </ThreadGroup>)}
+        {query && shelves.length === 0 ? <Text style={[s.message, { color: colors.foregroundMuted }]}>No matching chats</Text> : null}
+      </ScrollView>
+      {workingCount > 0 && <>
+        <ShelfButton label="Working" count={workingCount} open={workingOpen} toggle={() => setWorkingOpen(open => !open)} view={view} />
+        {workingOpen && <ScrollView style={s.drawer} contentContainerStyle={s.list}>{rows("working")}</ScrollView>}
+      </>}
+      <ShelfButton label="Settled" count={settledCount} open={settledOpen} toggle={() => setSettledOpen(open => !open)} view={view} />
+      {settledOpen && <ScrollView style={s.drawer} contentContainerStyle={s.list} keyboardShouldPersistTaps="handled">
+        {projects.map(project => <SettledProject key={project.key} project={project}
+          chats={chatsByProject.get(project.key) ?? []} colors={colors} searching={query !== ""}
+          renderChat={reference => renderChat(reference, "settled")} />)}
+        {otherSettledChats.map(reference => renderChat(reference, "settled"))}
+        {projects.length === 0 && settledCount === 0 &&
+          <Text style={[s.message, { color: colors.foregroundMuted }]}>No projects yet</Text>}
+      </ScrollView>}
+      {snoozedCount > 0 && <>
+        <ShelfButton label="Snoozed" count={snoozedCount} open={snoozedOpen} toggle={() => setSnoozedOpen(open => !open)} view={view} />
+        {snoozedOpen && <ScrollView style={s.drawer} contentContainerStyle={s.list}>{rows("snoozed")}</ScrollView>}
+      </>}
     </>}
-    <ShelfButton label="Settled" count={settledCount} open={settledOpen} toggle={() => setSettledOpen(open => !open)} view={view} />
-    {settledOpen && <ScrollView style={s.drawer} contentContainerStyle={s.list} keyboardShouldPersistTaps="handled">
-      {projects.map(project => <SettledProject key={project.key} project={project}
-        chats={chatsByProject.get(project.key) ?? []} colors={colors} searching={query !== ""}
-        renderChat={reference => renderChat(reference, "settled")} />)}
-      {otherSettledChats.map(reference => renderChat(reference, "settled"))}
-      {projects.length === 0 && settledCount === 0 &&
-        <Text style={[s.message, { color: colors.foregroundMuted }]}>No projects yet</Text>}
-    </ScrollView>}
+    {!!error && <Text accessibilityRole="alert" style={[s.message, { color: colors.statusDanger }]}>{error}</Text>}
   </View>;
 }
 
@@ -461,10 +867,11 @@ const s = StyleSheet.create({
   panel: { flex: 1, minHeight: 0 },
   menuBackdrop: { flex: 1, justifyContent: "center", padding: 8 },
   menuDismiss: { ...StyleSheet.absoluteFillObject },
-  menu: { width: 216, alignSelf: "center", borderWidth: StyleSheet.hairlineWidth, borderRadius: 10, paddingVertical: 6 },
-  menuHeading: { paddingHorizontal: 16, paddingVertical: 8, fontSize: 12 },
-  menuItem: { minHeight: 32, justifyContent: "center", paddingHorizontal: 16 },
-  menuInput: { minHeight: 38, marginHorizontal: 16, paddingHorizontal: 8, borderWidth: 1, borderRadius: 6 },
+  menuPanel: { width: 216, borderRadius: 10, borderWidth: StyleSheet.hairlineWidth, paddingVertical: 6 },
+  menuItem: { minHeight: 32, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, marginHorizontal: 6, borderRadius: 6 },
+  menuInput: { minHeight: 38, marginHorizontal: 6, paddingHorizontal: 8, borderWidth: 1, borderRadius: 6 },
+  menuDivider: { height: StyleSheet.hairlineWidth, marginVertical: 5, marginHorizontal: 10 },
+  menuPrimary: { minHeight: 34, marginHorizontal: 6, borderRadius: 6, alignItems: "center", justifyContent: "center" },
   grow: { flex: 1, minWidth: 0 },
   header: { flexDirection:"row", alignItems:"center", paddingHorizontal:8, minHeight:40 },
   brand: { flex:1, flexDirection:"row", alignItems:"center", gap:7, paddingLeft:4 },
@@ -487,10 +894,19 @@ const s = StyleSheet.create({
   title: { fontSize: 14, lineHeight: 20, marginVertical: 2 },
   small: { fontSize: 11, lineHeight: 16 },
   action: { position: "absolute", right: 2, top: 2, width: 30, height: 30, alignItems: "center", justifyContent: "center" },
+  actionPin: { right: 32 },
+  chip: { flexDirection: "row", alignItems: "center", gap: 3, borderRadius: 999, paddingHorizontal: 5, minHeight: 16 },
+  subagents: { paddingLeft: 24, paddingVertical: 2 },
+  subagentRow: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 26, paddingHorizontal: 8, borderRadius: 6 },
   toggle: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 14 },
   label: { fontSize: 12, fontWeight: "500" },
   drawer: { flexGrow: 0, maxHeight: "40%" },
   message: { padding: 8, fontSize: 12 },
+  group: { paddingLeft: 10 },
+  bracketRail: { position: "absolute", left: 1, top: 0, bottom: 0, width: 2, borderRadius: 1 },
+  bracketStub: { position: "absolute", left: 1, width: 9, height: 2, borderRadius: 1 },
+  bracketTop: { top: 0 },
+  bracketBottom: { bottom: 0 },
 });
 
 export default function contribute(client: PluginClientContext) {
