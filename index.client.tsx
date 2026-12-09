@@ -222,7 +222,7 @@ function ThreadCard({ reference, workspace, shelf, pending, change, notify, view
   const host = hosts.find(entry => entry.serverId === reference.hostId)?.label ?? item.name;
   const action = snoozed ? "Wake" : settled ? "Restore" : "Settle";
   const flyoutMode = Platform.OS === "web" && !view.layout.compact;
-  const flyoutFitsRight = !flyoutMode || menuPosition.left + 438 <= window.innerWidth;
+  const flyoutFitsRight = !flyoutMode || menuPosition.left + 444 <= window.innerWidth;
   const clearSheet = () => setSheet(null);
   const closeMenu = () => { setMenuOpen(false); setSheet(null); setMenuError(""); };
   const applySnooze = async (until: string | null) => {
@@ -395,20 +395,20 @@ function ThreadCard({ reference, workspace, shelf, pending, change, notify, view
     <Modal transparent visible={menuOpen} animationType="fade" onRequestClose={closeMenu}>
       <View style={s.menuBackdrop}>
         <Pressable accessibilityRole="button" accessibilityLabel="Close chat menu" onPress={closeMenu} style={s.menuDismiss} />
-        <View style={flyoutMode
-          ? { position: "absolute", left: menuPosition.left, top: menuPosition.top,
-              flexDirection: flyoutFitsRight ? "row" : "row-reverse", alignItems: "flex-start", gap: 6 }
-          : { alignSelf: "center" }}>
-          <View accessibilityViewIsModal style={[s.menuPanel, { backgroundColor: colors.surface1, borderColor: colors.border }]}>
-            {flyoutMode || !sheet ? mainMenu : sheetNode}
-            {(!flyoutMode || !sheet) && errorNode}
-            {!flyoutMode && <MenuRow colors={colors} muted label="Cancel" onPress={closeMenu} />}
-          </View>
-          {flyoutMode && sheet && <View style={[s.menuPanel, { backgroundColor: colors.surface1, borderColor: colors.border }]}>
-            {sheetNode}
-            {errorNode}
-          </View>}
+        <View accessibilityViewIsModal
+          style={[s.menuPanel, { backgroundColor: colors.surface1, borderColor: colors.border },
+            flyoutMode ? { position: "absolute", left: menuPosition.left, top: menuPosition.top } : { alignSelf: "center" }]}>
+          {flyoutMode || !sheet ? mainMenu : sheetNode}
+          {(!flyoutMode || !sheet) && errorNode}
+          {!flyoutMode && <MenuRow colors={colors} muted label="Cancel" onPress={closeMenu} />}
         </View>
+        {flyoutMode && sheet && <View
+          style={[s.menuPanel, { backgroundColor: colors.surface1, borderColor: colors.border },
+            { position: "absolute", top: menuPosition.top,
+              left: flyoutFitsRight ? menuPosition.left + 222 : Math.max(8, menuPosition.left - 222) }]}>
+          {sheetNode}
+          {errorNode}
+        </View>}
       </View>
     </Modal>
     {(hover || Platform.OS !== "web") && <>
