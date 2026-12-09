@@ -412,15 +412,21 @@ function ThreadCard({ reference, workspace, shelf, pending, change, notify, view
           <Text numberOfLines={1} style={[s.small, s.grow, { color: colors.foregroundMuted }]}>
             {card ? host : item.branch ? "\u2442  " + item.branch : item.name}
           </Text>
-          {(subagents.length > 0 || backgroundCount > 0) && <Pressable accessibilityRole="button"
-            accessibilityLabel={(subagents.length > 0 ? subagents.length : backgroundCount) + " subagents"}
+          {subagents.length > 0 && <Pressable accessibilityRole="button"
+            accessibilityLabel={subagents.length + " subagents"}
             accessibilityState={{ expanded: subagentsOpen }}
             onPress={() => setSubagentsOpen(open => !open)}
             style={[s.chip, { backgroundColor: colors.surface2 }]}>
             <Icon name="Bot" size={10} color={colors.foregroundMuted} />
-            <Text style={{ fontSize: 10, fontWeight: "600", color: colors.foreground }}>
-              {subagents.length > 0 ? subagents.length : backgroundCount}
-            </Text>
+            <Text style={{ fontSize: 10, fontWeight: "600", color: colors.foreground }}>{subagents.length}</Text>
+          </Pressable>}
+          {backgroundCount > 0 && <Pressable accessibilityRole="button"
+            accessibilityLabel={backgroundCount + " background tasks"}
+            accessibilityState={{ expanded: subagentsOpen }}
+            onPress={() => setSubagentsOpen(open => !open)}
+            style={[s.chip, { backgroundColor: colors.surface2 }]}>
+            <Icon name="Activity" size={10} color={colors.foregroundMuted} />
+            <Text style={{ fontSize: 10, fontWeight: "600", color: colors.foreground }}>{backgroundCount}</Text>
           </Pressable>}
           <View accessibilityRole="image" accessibilityLabel={provider}>
             <Icon icon={brand ?? "Bot"} size={15} color={colors.foregroundMuted} />
