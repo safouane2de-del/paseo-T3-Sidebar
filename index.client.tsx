@@ -1,7 +1,7 @@
 import * as React from "react";
 import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import {
-  useAgent, useAgents, useHosts, usePaseo, useProject, useProjects, useWorkspace, useWorkspaces,
+  useAgent, useAgents, useComposers, useHosts, usePaseo, useProject, useProjects, useWorkspace, useWorkspaces,
   type AgentRef, type PluginClientContext, type PluginSidebarViewProps, type ProjectRef, type WorkspaceRef,
 } from "@getpaseo/plugin/client";
 import { Icon, copyText } from "@getpaseo/plugin/client/ui";
@@ -184,6 +184,7 @@ function ThreadCard({ reference, workspace, shelf, pending, change, notify, view
       (agent.parentAgent?.key === reference.key ||
         agent.labels?.["paseo.parent-agent-id"] === reference.id),
   });
+  const composers = useComposers({ agentId: reference.id });
   const paseo = usePaseo();
   React.useEffect(() => {
     const node = cardRef.current;
@@ -212,6 +213,13 @@ function ThreadCard({ reference, workspace, shelf, pending, change, notify, view
       node.removeEventListener("pointerleave", leaveHover);
     };
   }, [item, reference.key]);
+  React.useEffect(() => {
+    if (shelf !== "settled" && shelf !== "snoozed") return;
+    const composer = composers.find(entry => entry.context === "agent");
+    if (composer && composer.prompt.trim() !== "") {
+      void paseo.agents.ref(reference).setMetadata({ [settledKey]: null, [snoozedUntilKey]: null });
+    }
+  }, [composers, shelf, reference, paseo]);
   if (!item) return null;
   const { colors } = view.theme;
   const selected = view.active.agent?.key === reference.key;
@@ -412,12 +420,15 @@ function ThreadCard({ reference, workspace, shelf, pending, change, notify, view
     </Pressable>
     {subagentsOpen && (subagents.length > 0 || backgroundCount > 0) && <View style={s.subagents}>
       {subagents.map(child => <SubagentRow key={child.key} reference={child} view={view} />)}
-      {subagents.length === 0 && <View style={s.subagentRow}>
+      {backgroundCount > 0 && <Pressable accessibilityRole="button"
+        accessibilityLabel={backgroundCount + " background tasks, open thread"}
+        onPress={() => view.navigation.openAgent(reference)} style={s.subagentRow}>
         <Icon name="Activity" size={12} color={colors.foregroundMuted} />
         <Text style={[s.small, s.grow, { color: colors.foregroundMuted }]}>
           {backgroundCount} background task{backgroundCount === 1 ? "" : "s"} running
         </Text>
-      </View>}
+        <Icon name="ChevronRight" size={12} color={colors.foregroundMuted} />
+      </Pressable>}
     </View>}
     <Modal transparent visible={menuOpen} animationType="fade" onRequestClose={closeMenu}>
       <View style={s.menuBackdrop}>
@@ -569,6 +580,17 @@ function Inbox(view: Props) {
     const timer = setInterval(() => setSnoozeTick(value => value + 1), 30000);
     return () => clearInterval(timer);
   }, []);
+  const revivedAgents = useAgents({
+    where: (agent) => !agent.background &&
+      (agent.metadata?.[settledKey] === true || typeof agent.metadata?.[snoozedUntilKey] === "string") &&
+      agent.status === "running" &&
+      Date.now() - Date.parse(agent.lastActivityAt ?? "") < 60000,
+  });
+  React.useEffect(() => {
+    for (const reference of revivedAgents) {
+      void paseo.agents.ref(reference).setMetadata({ [settledKey]: null, [snoozedUntilKey]: null });
+    }
+  }, [revivedAgents, paseo]);
   const [error, setError] = React.useState("");
   const [pending, setPending] = React.useState<ReadonlyMap<string, boolean>>(new Map());
   const locks = React.useRef(new Set<string>());
