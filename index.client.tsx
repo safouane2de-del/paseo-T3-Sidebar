@@ -148,15 +148,16 @@ function ThreadRow({ reference, shelf, pending, change, notify, view }: {
   return <ThreadCard reference={reference} workspace={agent.workspace} shelf={shelf} pending={pending}
     change={change} notify={notify} view={view} title={agent.title || "Untitled thread"} provider={agent.provider}
     activity={agent.lastActivityAt} failed={failed} done={done} attention={agent.requiresAttention && !done}
-    snoozedUntil={typeof snoozeStored === "string" ? snoozeStored : null} />;
+    snoozedUntil={typeof snoozeStored === "string" ? snoozeStored : null}
+    backgroundCount={agent.backgroundWork?.count ?? 0} />;
 }
 
 function ThreadCard({ reference, workspace, shelf, pending, change, notify, view, title, provider, activity,
-  failed, done, attention, snoozedUntil }: {
+  failed, done, attention, snoozedUntil, backgroundCount }: {
   reference: AgentRef; workspace: WorkspaceRef; shelf: Shelf; pending: boolean; change: Change;
   notify: (message: string) => void; view: Props;
   title: string; provider: string; activity: string; failed: boolean; done: boolean; attention: boolean;
-  snoozedUntil: string | null;
+  snoozedUntil: string | null; backgroundCount: number;
 }) {
   const item = useWorkspace(workspace);
   const hosts = useHosts();
@@ -178,7 +179,11 @@ function ThreadCard({ reference, workspace, shelf, pending, change, notify, view
   const [pinBusy, setPinBusy] = React.useState(false);
   const [snoozeBusy, setSnoozeBusy] = React.useState(false);
   const [subagentsOpen, setSubagentsOpen] = React.useState(false);
-  const subagents = useAgents({ where: (agent) => agent.parentAgent?.key === reference.key && agent.status !== "closed" });
+  const subagents = useAgents({
+    where: (agent) => agent.status !== "closed" &&
+      (agent.parentAgent?.key === reference.key ||
+        agent.labels?.["paseo.parent-agent-id"] === reference.id),
+  });
   const paseo = usePaseo();
   React.useEffect(() => {
     const node = cardRef.current;
@@ -389,13 +394,15 @@ function ThreadCard({ reference, workspace, shelf, pending, change, notify, view
           <Text numberOfLines={1} style={[s.small, s.grow, { color: colors.foregroundMuted }]}>
             {card ? host : item.branch ? "\u2442  " + item.branch : item.name}
           </Text>
-          {subagents.length > 0 && <Pressable accessibilityRole="button"
-            accessibilityLabel={subagents.length + " subagents"}
+          {(subagents.length > 0 || backgroundCount > 0) && <Pressable accessibilityRole="button"
+            accessibilityLabel={(subagents.length > 0 ? subagents.length : backgroundCount) + " subagents"}
             accessibilityState={{ expanded: subagentsOpen }}
             onPress={() => setSubagentsOpen(open => !open)}
             style={[s.chip, { backgroundColor: colors.surface2 }]}>
             <Icon name="Bot" size={10} color={colors.foregroundMuted} />
-            <Text style={{ fontSize: 10, fontWeight: "600", color: colors.foreground }}>{subagents.length}</Text>
+            <Text style={{ fontSize: 10, fontWeight: "600", color: colors.foreground }}>
+              {subagents.length > 0 ? subagents.length : backgroundCount}
+            </Text>
           </Pressable>}
           <View accessibilityRole="image" accessibilityLabel={provider}>
             <Icon icon={brand ?? "Bot"} size={15} color={colors.foregroundMuted} />
@@ -403,8 +410,14 @@ function ThreadCard({ reference, workspace, shelf, pending, change, notify, view
         </View>
       </>}
     </Pressable>
-    {subagentsOpen && subagents.length > 0 && <View style={s.subagents}>
+    {subagentsOpen && (subagents.length > 0 || backgroundCount > 0) && <View style={s.subagents}>
       {subagents.map(child => <SubagentRow key={child.key} reference={child} view={view} />)}
+      {subagents.length === 0 && <View style={s.subagentRow}>
+        <Icon name="Activity" size={12} color={colors.foregroundMuted} />
+        <Text style={[s.small, s.grow, { color: colors.foregroundMuted }]}>
+          {backgroundCount} background task{backgroundCount === 1 ? "" : "s"} running
+        </Text>
+      </View>}
     </View>}
     <Modal transparent visible={menuOpen} animationType="fade" onRequestClose={closeMenu}>
       <View style={s.menuBackdrop}>
