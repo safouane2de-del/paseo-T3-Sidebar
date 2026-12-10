@@ -15,7 +15,7 @@ import { paseoLogo } from "./client/paseo-logo";
 import { providerIcons } from "./client/provider-icons";
 
 const settledKey = "thread-inbox.settled";
-/** ISO time the chat was settled; orders the Settled list. */
+/** No longer written; still cleared on restore so older settles do not leave it behind. */
 const settledAtKey = "thread-inbox.settledAt";
 const snoozedUntilKey = "thread-inbox.snoozedUntil";
 type Props = PluginSidebarViewProps;
@@ -756,21 +756,14 @@ function Inbox(view: Props) {
     const parent = parentIdOf(agent);
     return parent !== null && listedWorkspace.get(parent) === agent.workspace.key;
   };
-  // Chats settled before settledAt existed fall back to their last activity; a settle still in flight counts as now.
-  const settledTime = (agent: PluginAgentSnapshot) => {
-    const stored = agent.metadata?.[settledAtKey];
-    if (typeof stored === "string" && Number.isFinite(Date.parse(stored))) return Date.parse(stored);
-    if (pending.get(agent.ref.key) === true) return Date.now();
-    return Date.parse(agent.lastActivityAt) || 0;
-  };
   const shelves = useAgents({
     where: agent => listed(agent) && !underParent(agent),
     orderBy: (left, right) => {
       const leftSettled = isSettled(left.ref.key, left.metadata?.[settledKey]);
       const rightSettled = isSettled(right.ref.key, right.metadata?.[settledKey]);
       if (leftSettled !== rightSettled) return Number(leftSettled) - Number(rightSettled);
-      // Settled chats: most recently settled first, ignoring pins and projects.
-      if (leftSettled) return settledTime(right) - settledTime(left);
+      // Settled chats: latest activity first, ignoring pins and projects.
+      if (leftSettled) return right.lastActivityAt.localeCompare(left.lastActivityAt);
       const pinOrder = Number(pinnedKeys.has(right.workspace.key)) - Number(pinnedKeys.has(left.workspace.key));
       return pinOrder || right.createdAt.localeCompare(left.createdAt);
     },
@@ -806,7 +799,7 @@ function Inbox(view: Props) {
     setError("");
     try {
       await paseo.agents.ref(agent).setMetadata({
-        [settledKey]: settled || null, [settledAtKey]: settled ? new Date().toISOString() : null,
+        [settledKey]: settled || null, [settledAtKey]: null,
       });
     } catch (cause) {
       setError("Could not " + (settled ? "settle " : "restore ") + title + ". " +
