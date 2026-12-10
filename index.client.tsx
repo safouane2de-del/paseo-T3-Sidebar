@@ -5,7 +5,7 @@ import {
   type AgentRef, type PluginClientContext, type PluginSidebarViewProps, type ProjectRef, type WorkspaceRef,
 } from "@getpaseo/plugin/client";
 import type { PluginAgentSnapshot, PluginWorkspaceSnapshot } from "@getpaseo/plugin";
-import { Icon, copyText } from "@getpaseo/plugin/client/ui";
+import { FlatList, Icon, copyText } from "@getpaseo/plugin/client/ui";
 import {
   closeSidebar, dockNavigation, elementTop, navigateHistory, onCardPointer, openAddProject, openNewChat, viewportSize,
 } from "./client/web";
@@ -834,10 +834,17 @@ function Inbox(view: Props) {
     .filter(group => group.key.startsWith("inbox:"))
     .map(group => [group.key.slice("inbox:".length), group.items] as const);
 
-  const compactSections: React.ReactNode[] = [];
+  // Compact layouts scroll everything in one list. Settled rows are list entries of their own, so only the
+  // ones near the viewport mount; the other shelves are single blocks.
+  type CompactEntry = { key: string; node: React.ReactNode } | { key: string; settled: AgentRef };
+  const compactSections: CompactEntry[] = [];
   const compactSticky: number[] = [];
+  const pushNode = (node: React.ReactElement) => compactSections.push({ key: String(node.key), node });
+  const settledEmpty = <Text style={[s.message, { color: colors.foregroundMuted }]}>
+    {query ? "No matching settled chats" : "No settled chats yet"}
+  </Text>;
   if (view.layout.compact) {
-    compactSections.push(<View key="inbox">
+    pushNode(<View key="inbox">
       {inboxGroups.map(([projectKey, members]) =>
         <ThreadGroup key={projectKey} project={projects.find(entry => entry.key === projectKey)}
           colors={colors} bracket={members.length > 1}>
@@ -847,24 +854,22 @@ function Inbox(view: Props) {
     </View>);
     if (workingCount > 0) {
       compactSticky.push(compactSections.length);
-      compactSections.push(<ShelfButton key="working" label="Working" count={workingCount} open={workingOpen}
+      pushNode(<ShelfButton key="working" label="Working" count={workingCount} open={workingOpen}
         toggle={() => setWorkingOpen(open => !open)} view={view} />);
-      if (workingOpen) compactSections.push(<View key="working-body">{rows("working")}</View>);
+      if (workingOpen) pushNode(<View key="working-body">{rows("working")}</View>);
     }
     compactSticky.push(compactSections.length);
-    compactSections.push(<ShelfButton key="settled" label="Settled" count={settledCount} open={settledOpen}
+    pushNode(<ShelfButton key="settled" label="Settled" count={settledCount} open={settledOpen}
       toggle={() => setSettledOpen(open => !open)} view={view} />);
-    if (settledOpen) compactSections.push(<View key="settled-body">
-      {settledChats.map(reference => renderChat(reference, "settled"))}
-      {settledCount === 0 && <Text style={[s.message, { color: colors.foregroundMuted }]}>
-        {query ? "No matching settled chats" : "No settled chats yet"}
-      </Text>}
-    </View>);
+    if (settledOpen) {
+      for (const reference of settledChats) compactSections.push({ key: reference.key, settled: reference });
+      if (settledCount === 0) pushNode(<View key="settled-empty">{settledEmpty}</View>);
+    }
     if (snoozedCount > 0) {
       compactSticky.push(compactSections.length);
-      compactSections.push(<ShelfButton key="snoozed" label="Snoozed" count={snoozedCount} open={snoozedOpen}
+      pushNode(<ShelfButton key="snoozed" label="Snoozed" count={snoozedCount} open={snoozedOpen}
         toggle={() => setSnoozedOpen(open => !open)} view={view} />);
-      if (snoozedOpen) compactSections.push(<View key="snoozed-body">{rows("snoozed")}</View>);
+      if (snoozedOpen) pushNode(<View key="snoozed-body">{rows("snoozed")}</View>);
     }
   }
 
@@ -947,10 +952,11 @@ function Inbox(view: Props) {
         </Text>}
       </ScrollView>
     </View>}
-    {view.layout.compact ? <ScrollView style={s.grow} stickyHeaderIndices={compactSticky}
-        contentContainerStyle={s.list} keyboardShouldPersistTaps="handled">
-      {compactSections}
-    </ScrollView> : <>
+    {view.layout.compact ? <FlatList style={s.grow} data={compactSections} stickyHeaderIndices={compactSticky}
+        contentContainerStyle={s.list} keyboardShouldPersistTaps="handled" extraData={renderChat}
+        keyExtractor={entry => entry.key}
+        renderItem={({ item: entry }) => "settled" in entry ? renderChat(entry.settled, "settled") : <>{entry.node}</>} />
+    : <>
       <ScrollView style={s.grow} contentContainerStyle={s.list} keyboardShouldPersistTaps="handled">
         {inboxGroups.map(([projectKey, members]) =>
           <ThreadGroup key={projectKey} project={projects.find(entry => entry.key === projectKey)}
@@ -964,12 +970,9 @@ function Inbox(view: Props) {
         {workingOpen && <ScrollView style={s.drawer} contentContainerStyle={s.list}>{rows("working")}</ScrollView>}
       </>}
       <ShelfButton label="Settled" count={settledCount} open={settledOpen} toggle={() => setSettledOpen(open => !open)} view={view} />
-      {settledOpen && <ScrollView style={s.drawer} contentContainerStyle={s.list} keyboardShouldPersistTaps="handled">
-        {settledChats.map(reference => renderChat(reference, "settled"))}
-        {settledCount === 0 && <Text style={[s.message, { color: colors.foregroundMuted }]}>
-          {query ? "No matching settled chats" : "No settled chats yet"}
-        </Text>}
-      </ScrollView>}
+      {settledOpen && <FlatList style={s.drawer} contentContainerStyle={s.list} keyboardShouldPersistTaps="handled"
+        data={settledChats} keyExtractor={reference => reference.key} extraData={renderChat}
+        renderItem={({ item: reference }) => renderChat(reference, "settled")} ListEmptyComponent={settledEmpty} />}
       {snoozedCount > 0 && <>
         <ShelfButton label="Snoozed" count={snoozedCount} open={snoozedOpen} toggle={() => setSnoozedOpen(open => !open)} view={view} />
         {snoozedOpen && <ScrollView style={s.drawer} contentContainerStyle={s.list}>{rows("snoozed")}</ScrollView>}
