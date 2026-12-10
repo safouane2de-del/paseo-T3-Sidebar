@@ -57,6 +57,15 @@ function parseSnoozeDuration(input: string): number | null {
 type Change = (reference: AgentRef, settled: boolean, title: string) => void;
 /** Clears settled and snoozed state so a chat returns to the inbox. */
 type Revive = (reference: AgentRef) => Promise<void>;
+/** Child agents by `childrenKey(workspace, parent id)`, built once for the whole sidebar. */
+type ChildrenOf = ReadonlyMap<string, readonly AgentRef[]>;
+const noChildren: readonly AgentRef[] = Object.freeze([]);
+/**
+ * Spawned agents name their parent through parentAgent or, on older hosts, the paseo.parent-agent-id label.
+ * Only children in the parent's own workspace count, so a thread started in another project keeps its own cell.
+ */
+const parentIdOf = (agent: PluginAgentSnapshot) => agent.parentAgent?.id ?? agent.labels?.["paseo.parent-agent-id"] ?? null;
+const childrenKey = (workspaceKey: string, parentId: string) => workspaceKey + "\n" + parentId;
 
 /** Short span such as "now", "5m", "3h" or "2d"; empty for an invalid value. */
 function formatSpan(milliseconds: number, round: (value: number) => number): string {
@@ -238,8 +247,8 @@ function DraftReviver({ reference, revive }: { reference: AgentRef; revive: Revi
   return null;
 }
 
-const ThreadRow = React.memo(function ThreadRow({ reference, shelf, pending, change, revive, notify, view }: {
-  reference: AgentRef; shelf: Shelf; pending: boolean; change: Change; revive: Revive;
+const ThreadRow = React.memo(function ThreadRow({ reference, shelf, pending, change, revive, notify, view, childrenOf }: {
+  reference: AgentRef; shelf: Shelf; pending: boolean; change: Change; revive: Revive; childrenOf: ChildrenOf;
   notify: (message: string) => void; view: Props;
 }) {
   const agent = useAgent(reference);
@@ -247,7 +256,8 @@ const ThreadRow = React.memo(function ThreadRow({ reference, shelf, pending, cha
   const { failed, done } = agentPhase(agent);
   const snoozeStored = agent.metadata?.[snoozedUntilKey];
   return <ThreadCard reference={reference} workspace={agent.workspace} shelf={shelf} pending={pending}
-    change={change} revive={revive} notify={notify} view={view} title={agent.title || "Untitled thread"} provider={agent.provider}
+    change={change} revive={revive} notify={notify} view={view} title={agent.title || "Untitled thread"}
+    subagents={childrenOf.get(childrenKey(agent.workspace.key, reference.id)) ?? noChildren} provider={agent.provider}
     activity={agent.lastActivityAt} failed={failed} done={done} attention={agent.requiresAttention && !done}
     snoozedUntil={typeof snoozeStored === "string" ? snoozeStored : null}
     backgroundCount={agent.backgroundWork?.count ?? 0} />;
@@ -433,8 +443,9 @@ function ThreadMenu({ reference, workspace, item, title, settled, snoozed, pendi
 }
 
 function ThreadCard({ reference, workspace, shelf, pending, change, revive, notify, view, title, provider, activity,
-  failed, done, attention, snoozedUntil, backgroundCount }: {
+  failed, done, attention, snoozedUntil, backgroundCount, subagents }: {
   reference: AgentRef; workspace: WorkspaceRef; shelf: Shelf; pending: boolean; change: Change; revive: Revive;
+  subagents: readonly AgentRef[];
   notify: (message: string) => void; view: Props;
   title: string; provider: string; activity: string; failed: boolean; done: boolean; attention: boolean;
   snoozedUntil: string | null; backgroundCount: number;
@@ -455,13 +466,6 @@ function ThreadCard({ reference, workspace, shelf, pending, change, revive, noti
   const [snoozeBusy, setSnoozeBusy] = React.useState(false);
   const [subagentsOpen, setSubagentsOpen] = React.useState(false);
   const [actionHover, setActionHover] = React.useState(false);
-  const subagents = useAgents({
-    // Only agents in the parent's own workspace count as subagents; a thread started in another
-    // project keeps its own top-level cell.
-    where: (agent) => agent.workspace.key === workspace.key &&
-      (agent.parentAgent?.key === reference.key ||
-        agent.labels?.["paseo.parent-agent-id"] === reference.id),
-  });
   const paseo = usePaseo();
   const hasItem = item != null;
   // The card view only exists once its workspace has loaded, so rebind when it appears.
@@ -734,15 +738,23 @@ function Inbox(view: Props) {
   const listedWorkspace = React.useMemo(() => {
     const lookup = new Map<string, string>();
     for (const group of listedByWorkspace) {
-      for (const ref of group.items) { lookup.set(ref.key, group.key); lookup.set(ref.id, group.key); }
+      for (const ref of group.items) lookup.set(ref.id, group.key);
     }
     return lookup;
   }, [listedByWorkspace]);
-  // A subagent shown under its parent's Bot chip is not listed again in the shelves. Same rule as the
-  // chip: the parent must be listed and in the same workspace.
+  // One pass over all agents per update, instead of one per card. Group lists keep their identity while
+  // membership is unchanged, so the map below, and the memoized rows, only change when a child comes or goes.
+  const childGroups = useAgents({
+    where: agent => parentIdOf(agent) !== null,
+    groupBy: agent => childrenKey(agent.workspace.key, parentIdOf(agent) ?? ""),
+  });
+  const childrenOf: ChildrenOf = React.useMemo(
+    () => new Map(childGroups.map(group => [group.key, group.items])), [childGroups]);
+  // A subagent shown under its parent's Bot chip is not listed again in the shelves, even once closed: its
+  // parent must be listed and in the same workspace, the same rule the chip uses.
   const underParent = (agent: PluginAgentSnapshot) => {
-    const parent = agent.parentAgent?.key ?? agent.labels?.["paseo.parent-agent-id"] ?? "";
-    return listedWorkspace.get(parent) === agent.workspace.key;
+    const parent = parentIdOf(agent);
+    return parent !== null && listedWorkspace.get(parent) === agent.workspace.key;
   };
   // Chats settled before settledAt existed fall back to their last activity; a settle still in flight counts as now.
   const settledTime = (agent: PluginAgentSnapshot) => {
@@ -815,7 +827,7 @@ function Inbox(view: Props) {
   const snoozedCount = shelves.find(group => group.key === "snoozed")?.items.length ?? 0;
   const renderChat = (reference: AgentRef, shelf: Shelf) =>
     <ThreadRow key={reference.key} reference={reference} shelf={shelf} pending={pending.has(reference.key)}
-      change={change} revive={revive} notify={setError} view={view} />;
+      change={change} revive={revive} notify={setError} view={view} childrenOf={childrenOf} />;
   const rows = (shelf: "inbox" | "working" | "snoozed") => shelves.find(group => group.key === shelf)?.items.map(reference =>
     renderChat(reference, shelf));
   const inboxGroups = shelves
