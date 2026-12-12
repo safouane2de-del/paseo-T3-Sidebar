@@ -294,6 +294,7 @@ function Inbox(view: Props) {
   const selectedProject = projects.find(project => project.key === scope?.key);
   const pinnedWorkspaces = useWorkspaces({ where: item => item.pinnedAt !== null });
   const pinnedKeys = React.useMemo(() => new Set(pinnedWorkspaces.map(item => item.key)), [pinnedWorkspaces]);
+  // Exclude background workspaces so their threads stay hidden from every shelf.
   const workspaceGroups = useWorkspaces({ where: item => !item.background, groupBy: item => item.project.key });
   const projectByWorkspace = React.useMemo(() => {
     const lookup = new Map<string, string>();
@@ -302,13 +303,31 @@ function Inbox(view: Props) {
     }
     return lookup;
   }, [workspaceGroups]);
+  // Index non-background agents in visible workspaces so we only hide children whose parent is visible alongside them.
+  const visibleAgentGroups = useAgents({
+    where: agent => !agent.background && projectByWorkspace.has(agent.workspace.key),
+    groupBy: agent => agent.workspace.key,
+  });
+  const workspaceByAgent = React.useMemo(() => {
+    const lookup = new Map<string, string>();
+    for (const group of visibleAgentGroups) {
+      for (const agent of group.items) lookup.set(agent.key, group.key);
+    }
+    return lookup;
+  }, [visibleAgentGroups]);
   const isSettled = (key: string, stored: unknown) => pending.get(key) ?? (stored === true);
   const shelves = useAgents({
     where: agent => {
-      if (agent.background || agent.parentAgent || agent.parentAgentId) return false;
+      // Hide background helper agents from all top-level shelves.
+      if (agent.background) return false;
+      // Check workspace visibility before settled state so settled threads in background workspaces stay hidden.
       const projectKey = projectByWorkspace.get(agent.workspace.key);
       if (projectKey === undefined) return false;
+      // Hide subagents whose parent is visible in the same workspace; keep cross-workspace and orphaned children reachable.
+      if (agent.parentAgent && workspaceByAgent.get(agent.parentAgent.key) === agent.workspace.key) return false;
+      // Filter by the search query against the displayed thread title.
       if (query && !(agent.title || "Untitled thread").toLowerCase().includes(query)) return false;
+      // Keep settled threads available for the cross-project Settled drawer; scope Inbox and Working to the selected project.
       const settled = isSettled(agent.ref.key, agent.metadata?.[settledKey]);
       return settled || !selectedProject || projectKey === selectedProject.key;
     },
