@@ -6,8 +6,7 @@ import {
   type AgentRef, type PluginClientContext, type PluginSidebarViewProps, type ProjectRef, type WorkspaceRef,
 } from "@getpaseo/plugin/client";
 import { Icon, copyText } from "@getpaseo/plugin/client/ui";
-import { dockNavigation, openAddProject, openNewChat, closeSidebar, navigateHistory } from "./client/web";
-import { paseoLogo } from "./client/paseo-logo";
+import { attachContextMenu, getPopoverPosition, installPopoverStyles } from "./client/web";
 import { providerIcons } from "./client/provider-icons";
 
 const settledKey = "thread-inbox.settled";
@@ -72,21 +71,12 @@ function ThreadCard({ reference, workspace, shelf, pending, change, view, title,
   const [menuBusy, setMenuBusy] = React.useState(false);
   const paseo = usePaseo();
   React.useEffect(() => {
-    const node = cardRef.current;
-    if (Platform.OS !== "web" || !node?.addEventListener) return;
-    const openMenu = (event: MouseEvent) => {
-      event.preventDefault();
-      event.stopPropagation();
-      setMenuPosition({
-        left: Math.max(8, Math.min(event.clientX, window.innerWidth - 224)),
-        top: Math.max(8, Math.min(event.clientY, window.innerHeight - 340)),
-      });
+    return attachContextMenu(cardRef.current, (position) => {
+      setMenuPosition(position);
       setMenuError("");
       setMenuPage("main");
       setMenuOpen(true);
-    };
-    node.addEventListener("contextmenu", openMenu);
-    return () => node.removeEventListener("contextmenu", openMenu);
+    });
   }, [item]);
   if (!item) return null;
   const { colors } = view.theme;
@@ -237,24 +227,33 @@ function ThreadCard({ reference, workspace, shelf, pending, change, view, title,
   </View>;
 }
 
+function PopoverOption({ label, selected, colors, onPress }: {
+  label: string; selected: boolean; colors: Colors; onPress: () => void;
+}) {
+  const [hover, setHover] = React.useState(false);
+  return <Pressable accessibilityRole="button" accessibilityState={{ selected }}
+    onHoverIn={() => setHover(true)} onHoverOut={() => setHover(false)}
+    onPress={onPress} style={[s.popoverRow, (selected || hover) && { backgroundColor: colors.surface2 }]}>
+    <Icon name="Folder" size={14} color={colors.foregroundMuted} />
+    <Text numberOfLines={1} style={[s.projectLabel, { color: colors.foreground }]}>{label}</Text>
+    {selected && <Icon name="Check" size={13} color={colors.foreground} />}
+  </Pressable>;
+}
+
 function ProjectChoice({ project, selected, colors, pick }: {
   project: ProjectRef; selected: boolean; colors: Colors; pick: (name: string) => void;
 }) {
   const item = useProject(project);
   if (!item) return null;
-  return <Pressable accessibilityRole="button" accessibilityState={{ selected }}
-    onPress={() => pick(item.displayName)} style={[s.projectRow, selected && { backgroundColor: colors.surface2 }]}>
-    <Icon name={selected ? "FolderCheck" : "Folder"} size={15} color={colors.foregroundMuted} />
-    <Text numberOfLines={1} style={[s.projectLabel, { color: colors.foreground }]}>{item.displayName}</Text>
-  </Pressable>;
+  return <PopoverOption label={item.displayName} selected={selected} colors={colors}
+    onPress={() => pick(item.displayName)} />;
 }
 
-function SettledProject({ project, chats, renderChat, colors, searching }: {
+function SettledProject({ project, chats, renderChat, colors }: {
   project: ProjectRef;
   chats: readonly AgentRef[];
   renderChat: (reference: AgentRef) => React.ReactNode;
   colors: Colors;
-  searching: boolean;
 }) {
   const item = useProject(project);
   const [expanded, setExpanded] = React.useState<boolean | null>(null);
@@ -271,9 +270,7 @@ function SettledProject({ project, chats, renderChat, colors, searching }: {
     </Pressable>
     {open && <View style={s.settledProjectChats}>
       {chats.length > 0 ? chats.map(renderChat) :
-        <Text style={[s.message, { color: colors.foregroundMuted }]}>
-          {searching ? "No matching settled chats" : "No settled chats yet"}
-        </Text>}
+        <Text style={[s.message, { color: colors.foregroundMuted }]}>No settled chats yet</Text>}
     </View>}
   </View>;
 }
@@ -293,21 +290,22 @@ function ShelfButton({ label, count, open, toggle, view }: {
 
 function Inbox(view: Props) {
   const { colors } = view.theme;
-  React.useEffect(dockNavigation, []);
+  React.useEffect(installPopoverStyles, []);
   const paseo = usePaseo();
   const [scope, setScope] = React.useState<{ key: string; name: string } | null>(null);
-  const [search, setSearch] = React.useState("");
-  const [searchFocused, setSearchFocused] = React.useState(false);
   const [picker, setPicker] = React.useState(false);
+  const [filterHover, setFilterHover] = React.useState(false);
+  const [popoverPosition, setPopoverPosition] = React.useState<{ left: number; top: number } | null>(null);
+  const filterRef = React.useRef<any>(null);
   const [projectSearch, setProjectSearch] = React.useState("");
   const [workingOpen, setWorkingOpen] = React.useState(true);
   const [settledOpen, setSettledOpen] = React.useState(true);
   const [error, setError] = React.useState("");
   const [pending, setPending] = React.useState<ReadonlyMap<string, boolean>>(new Map());
   const locks = React.useRef(new Set<string>());
-  const query = search.trim().toLowerCase();
-  const projectQuery = projectSearch.trim().toLowerCase();
   const projects = useProjects({ orderBy: "displayName" });
+  const showProjectSearch = projects.length > 5;
+  const projectQuery = showProjectSearch ? projectSearch.trim().toLowerCase() : "";
   const matchingProjects = useProjects({
     orderBy: "displayName", where: project => project.displayName.toLowerCase().includes(projectQuery),
   });
@@ -345,8 +343,6 @@ function Inbox(view: Props) {
       if (projectKey === undefined) return false;
       // Hide subagents whose parent is visible in the same workspace; keep cross-workspace and orphaned children reachable.
       if (agent.parentAgent && workspaceByAgent.get(agent.parentAgent.key) === agent.workspace.key) return false;
-      // Filter by the search query against the displayed thread title.
-      if (query && !(agent.title || "Untitled thread").toLowerCase().includes(query)) return false;
       // Keep settled threads available for the cross-project Settled drawer; scope Inbox and Working to the selected project.
       const settled = isSettled(agent.ref.key, agent.metadata?.[settledKey]);
       return settled || !selectedProject || projectKey === selectedProject.key;
@@ -368,7 +364,18 @@ function Inbox(view: Props) {
 
   function closePicker() {
     setPicker(false);
+    setFilterHover(false);
     setProjectSearch("");
+  }
+
+  function togglePicker() {
+    if (picker) {
+      closePicker();
+      return;
+    }
+    setFilterHover(false);
+    setPopoverPosition(getPopoverPosition(filterRef.current, 236, 340));
+    setPicker(true);
   }
 
   const change: Change = async (agent, settled, title) => {
@@ -404,85 +411,67 @@ function Inbox(view: Props) {
     renderChat(reference, shelf));
 
   return <View testID="thread-inbox-layout" style={[s.panel, { backgroundColor: colors.surface0 }]}>
-    <View style={s.header}>
-      <Pressable accessibilityRole="button" accessibilityLabel="Close sidebar" style={s.iconButton}
-        onPress={() => { if (Platform.OS !== "web" || !closeSidebar()) view.dismiss(); }}>
-        <Icon name="PanelLeftClose" size={16} color={colors.foregroundMuted} />
-      </Pressable>
-      <Pressable accessibilityRole="button" accessibilityLabel="Go to Paseo home" style={s.brand}
-        onPress={() => {
-          if (openNewChat()) return;
-          if (selectedProject) view.navigation.openProject(selectedProject);
-          else setError("Enable New workspace in Settings > Sidebar to open the home screen.");
-        }}>
-        <Icon icon={paseoLogo} size={21} color={colors.foreground} />
-        <Text style={{fontSize:15, fontWeight:"600", color:colors.foreground}}>Paseo</Text>
-      </Pressable>
-      {Platform.OS === "web" && <>
-        <Pressable accessibilityRole="button" accessibilityLabel="Go back" style={s.iconButton}
-          onPress={() => navigateHistory("back")}><Icon name="ArrowLeft" size={15} color={colors.foregroundMuted} /></Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel="Go forward" style={s.iconButton}
-          onPress={() => navigateHistory("forward")}><Icon name="ArrowRight" size={15} color={colors.foregroundMuted} /></Pressable>
-      </>}
-    </View>
-    <View style={s.toolbar}>
-      <View style={[s.search, { backgroundColor: colors.surface2 }, searchFocused && { borderColor: colors.accent }]}>
-        <Icon name="Search" size={14} color={colors.foregroundMuted} />
-        <TextInput accessibilityLabel="Search chats" placeholder="Search" value={search} onChangeText={setSearch}
-          onFocus={() => setSearchFocused(true)} onBlur={() => setSearchFocused(false)}
-          placeholderTextColor={colors.foregroundMuted} autoCorrect={false} autoCapitalize="none"
-          style={[s.searchInput, { color: colors.foreground }]} />
-        {search !== "" && <Pressable accessibilityRole="button" accessibilityLabel="Clear search"
-          onPress={() => setSearch("")} style={s.iconButton}><Icon name="X" size={14} color={colors.foregroundMuted} /></Pressable>}
-      </View>
-      <Pressable accessibilityRole="button" accessibilityLabel={selectedProject && scope ? "Projects, " + scope.name : "Projects"}
-        accessibilityState={{ expanded: picker }} onPress={() => picker ? closePicker() : setPicker(true)} style={s.iconButton}>
-        <Icon name="Folder" size={16} color={selectedProject ? colors.accent : colors.foregroundMuted} />
-      </Pressable>
-      {Platform.OS === "web" && <>
-        <Pressable accessibilityRole="button" accessibilityLabel="Sidebar navigation" testID="thread-inbox-navigation"
-          onPress={closePicker} style={s.iconButton}><Icon name="Menu" size={16} color="#fff" /></Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel="New chat" style={s.iconButton}
-          onPress={() => {
-            closePicker();
-            if (openNewChat()) return;
-            if (selectedProject) view.navigation.openProject(selectedProject);
-            else setError("Enable New workspace in Settings > Sidebar to start a new chat here.");
-          }}><Icon name="SquarePen" size={16} color={colors.foreground} /></Pressable>
-      </>}
-    </View>
-    {picker && <View style={[s.projectPicker, { backgroundColor: colors.surface0, borderColor: colors.border }]}>
-      <View style={[s.projectSearch, { borderColor: colors.accent }]}>
-        <Icon name="Search" size={14} color={colors.foregroundMuted} />
-        <TextInput autoFocus accessibilityLabel="Search projects" placeholder="Search projects..."
-          value={projectSearch} onChangeText={setProjectSearch} placeholderTextColor={colors.foregroundMuted}
-          autoCorrect={false} autoCapitalize="none" style={[s.searchInput, { color: colors.foreground }]} />
-      </View>
-      <ScrollView keyboardShouldPersistTaps="handled">
-        {Platform.OS === "web" && <Pressable accessibilityRole="button" style={s.projectRow}
-          onPress={() => {
-            if (openAddProject()) closePicker();
-            else setError("Add project is unavailable");
-          }}>
-          <Icon name="FolderPlus" size={15} color={colors.foregroundMuted} />
-          <Text style={[s.projectLabel, { color: colors.foreground }]}>Add project</Text>
-        </Pressable>}
-        <Pressable accessibilityRole="button" accessibilityState={{ selected: !selectedProject }}
-          onPress={() => { setScope(null); closePicker(); }}
-          style={[s.projectRow, !selectedProject && { backgroundColor: colors.surface2 }]}>
-          <Icon name={selectedProject ? "Folder" : "FolderCheck"} size={15} color={colors.foregroundMuted} />
-          <Text style={[s.projectLabel, { color: colors.foreground }]}>All projects</Text>
+    <View style={[s.sectionHeader, { minHeight: view.layout.compact ? 40 : 32 }]}>
+      <Text style={[s.label, s.grow, { color: colors.foregroundMuted }]}>Inbox</Text>
+      {selectedProject && scope ? <View ref={filterRef} style={[s.filterChip, { backgroundColor: colors.surface2, borderColor: colors.border }]}>
+        <Pressable accessibilityRole="button"
+          accessibilityLabel={"Filter by project, " + scope.name}
+          accessibilityState={{ expanded: picker }} onPress={togglePicker}
+          style={[s.filterChipTrigger, view.layout.compact && s.filterChipTriggerCompact]}>
+          <Icon name="ListFilter" size={12} color={colors.foregroundMuted} />
+          <Text numberOfLines={1} style={[s.filterChipLabel, { color: colors.foreground }]}>{scope.name}</Text>
         </Pressable>
-        {matchingProjects.map(project => <ProjectChoice key={project.key} project={project} colors={colors}
-          selected={selectedProject?.key === project.key} pick={name => { setScope({ key: project.key, name }); closePicker(); }} />)}
-        {matchingProjects.length === 0 && <Text style={[s.message, { color: colors.foregroundMuted }]}>
-          {projectQuery ? "No matching projects" : "No projects yet"}
-        </Text>}
-      </ScrollView>
-    </View>}
+        <Pressable accessibilityRole="button" accessibilityLabel="Clear project filter" hitSlop={4}
+          onPress={() => { setScope(null); closePicker(); }}
+          style={[s.filterChipClear, view.layout.compact && s.filterChipClearCompact]}>
+          <Icon name="X" size={12} color={colors.foregroundMuted} />
+        </Pressable>
+      </View> : <Pressable ref={filterRef} accessibilityRole="button" accessibilityLabel="Filter by project"
+        accessibilityState={{ expanded: picker }} hitSlop={4}
+        onHoverIn={() => setFilterHover(true)} onHoverOut={() => setFilterHover(false)}
+        onPress={togglePicker}
+        style={[
+          s.filterIconButton,
+          view.layout.compact && s.filterIconButtonCompact,
+          (filterHover || picker) && { backgroundColor: colors.surface2 },
+        ]}>
+        <Icon name="ListFilter" size={14} color={picker || filterHover ? colors.foreground : colors.foregroundMuted} />
+      </Pressable>}
+    </View>
+    <Modal transparent visible={picker} animationType="fade" onRequestClose={closePicker}>
+      <View style={s.menuBackdrop}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Close project filter" onPress={closePicker} style={s.menuDismiss} />
+        <View testID="thread-inbox-project-popover" accessibilityViewIsModal style={[
+          s.popover,
+          Platform.OS === "web" && popoverPosition
+            ? { position: "absolute", left: popoverPosition.left, top: popoverPosition.top }
+            : null,
+          { backgroundColor: colors.surface1, borderColor: colors.border },
+        ]}>
+          {showProjectSearch && <View style={[s.popoverSearch, { borderBottomColor: colors.border }]}>
+            <Icon name="Search" size={13} color={colors.foregroundMuted} />
+            <TextInput autoFocus accessibilityLabel="Filter projects" placeholder="Filter projects..."
+              value={projectSearch} onChangeText={setProjectSearch} placeholderTextColor={colors.foregroundMuted}
+              autoCorrect={false} autoCapitalize="none" style={[s.popoverSearchInput, { color: colors.foreground }]} />
+            {projectSearch !== "" && <Pressable accessibilityRole="button" accessibilityLabel="Clear project search" hitSlop={4}
+              onPress={() => setProjectSearch("")} style={[s.filterChipClear, view.layout.compact && s.filterChipClearCompact]}>
+              <Icon name="X" size={12} color={colors.foregroundMuted} />
+            </Pressable>}
+          </View>}
+          <ScrollView style={s.popoverList} contentContainerStyle={s.popoverListContent} keyboardShouldPersistTaps="handled">
+            {(!projectQuery || "all projects".includes(projectQuery)) && <PopoverOption label="All projects"
+              selected={!selectedProject} colors={colors} onPress={() => { setScope(null); closePicker(); }} />}
+            {matchingProjects.map(project => <ProjectChoice key={project.key} project={project} colors={colors}
+              selected={selectedProject?.key === project.key} pick={name => { setScope({ key: project.key, name }); closePicker(); }} />)}
+            {matchingProjects.length === 0 && projectQuery !== "" && !"all projects".includes(projectQuery) &&
+              <Text style={[s.message, { color: colors.foregroundMuted }]}>No matching projects</Text>}
+            {projects.length === 0 && <Text style={[s.message, { color: colors.foregroundMuted }]}>No projects yet</Text>}
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
     <ScrollView style={s.grow} contentContainerStyle={s.list} keyboardShouldPersistTaps="handled">
       {rows("inbox")}
-      {query && shelves.length === 0 ? <Text style={[s.message, { color: colors.foregroundMuted }]}>No matching chats</Text> : null}
     </ScrollView>
     {!!error && <Text accessibilityRole="alert" style={[s.message, { color: colors.statusDanger }]}>{error}</Text>}
     {workingCount > 0 && <>
@@ -492,7 +481,7 @@ function Inbox(view: Props) {
     <ShelfButton label="Settled" count={settledCount} open={settledOpen} toggle={() => setSettledOpen(open => !open)} view={view} />
     {settledOpen && <ScrollView style={s.drawer} contentContainerStyle={s.list} keyboardShouldPersistTaps="handled">
       {projects.map(project => <SettledProject key={project.key} project={project}
-        chats={chatsByProject.get(project.key) ?? []} colors={colors} searching={query !== ""}
+        chats={chatsByProject.get(project.key) ?? []} colors={colors}
         renderChat={reference => renderChat(reference, "settled")} />)}
       {otherSettledChats.map(reference => renderChat(reference, "settled"))}
       {projects.length === 0 && settledCount === 0 &&
@@ -510,15 +499,22 @@ const s = StyleSheet.create({
   menuItem: { minHeight: 32, justifyContent: "center", paddingHorizontal: 16 },
   menuInput: { minHeight: 38, marginHorizontal: 16, paddingHorizontal: 8, borderWidth: 1, borderRadius: 6 },
   grow: { flex: 1, minWidth: 0 },
-  header: { flexDirection:"row", alignItems:"center", paddingHorizontal:8, minHeight:40 },
-  brand: { flex:1, flexDirection:"row", alignItems:"center", gap:7, paddingLeft:4 },
-  toolbar: { flexDirection: "row", alignItems: "center", paddingHorizontal: 8, minHeight: 38 },
-  search: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 7, paddingLeft: 6,
-    borderRadius: 7, borderWidth: 1, borderColor: "transparent" },
-  searchInput: { flex: 1, minWidth: 0, minHeight: 32, fontSize: 13, paddingVertical: 5 },
-  iconButton: { width: 29, height: 34, alignItems: "center", justifyContent: "center" },
-  projectPicker: { marginHorizontal: 4, maxHeight: "55%", borderRadius: 6, borderWidth: StyleSheet.hairlineWidth },
-  projectSearch: { flexDirection: "row", alignItems: "center", paddingHorizontal: 8, gap: 4, borderBottomWidth: 1 },
+  sectionHeader: { flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 14, paddingRight: 10 },
+  filterIconButton: { width: 26, height: 26, borderRadius: 6, alignItems: "center", justifyContent: "center" },
+  filterIconButtonCompact: { width: 36, height: 36 },
+  filterChip: { flexDirection: "row", alignItems: "center", borderRadius: 6, borderWidth: StyleSheet.hairlineWidth, maxWidth: 168 },
+  filterChipTrigger: { flexDirection: "row", alignItems: "center", gap: 5, paddingLeft: 7, paddingRight: 4, minHeight: 24, maxWidth: 144 },
+  filterChipTriggerCompact: { minHeight: 34 },
+  filterChipLabel: { flexShrink: 1, fontSize: 12, fontWeight: "500" },
+  filterChipClear: { width: 22, height: 24, alignItems: "center", justifyContent: "center" },
+  filterChipClearCompact: { width: 32, height: 34 },
+  popover: { width: 236, maxHeight: 340, alignSelf: "center", borderWidth: StyleSheet.hairlineWidth, borderRadius: 10, overflow: "hidden",
+    shadowColor: "#000", shadowOpacity: 0.35, shadowRadius: 16, shadowOffset: { width: 0, height: 6 } },
+  popoverSearch: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, borderBottomWidth: StyleSheet.hairlineWidth },
+  popoverSearchInput: { flex: 1, minWidth: 0, minHeight: 34, fontSize: 13, paddingVertical: 6 },
+  popoverList: { maxHeight: 296 },
+  popoverListContent: { padding: 4 },
+  popoverRow: { minHeight: 30, flexDirection: "row", gap: 8, alignItems: "center", paddingHorizontal: 8, borderRadius: 6 },
   projectRow: { minHeight: 32, flexDirection: "row", gap: 8, alignItems: "center", paddingHorizontal: 8, borderRadius: 4 },
   settledProjectChats: { paddingLeft: 12 },
   projectLabel: { flex: 1, fontSize: 13, fontWeight: "500" },
