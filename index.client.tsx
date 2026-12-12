@@ -1,5 +1,6 @@
 import * as React from "react";
 import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import type { PluginAgentSnapshot } from "@getpaseo/plugin";
 import {
   useAgent, useAgents, useHosts, usePaseo, useProject, useProjects, useWorkspace, useWorkspaces,
   type AgentRef, type PluginClientContext, type PluginSidebarViewProps, type ProjectRef, type WorkspaceRef,
@@ -14,6 +15,15 @@ type Props = PluginSidebarViewProps;
 type Colors = Props["theme"]["colors"];
 type Shelf = "inbox" | "working" | "settled";
 type Change = (reference: AgentRef, settled: boolean, title: string) => void;
+
+function isWaitingForInput(agent: Pick<PluginAgentSnapshot, "status" | "attentionReason" | "requiresAttention">) {
+  if (agent.status === "error" || agent.status === "closed") return false;
+  if (agent.attentionReason === "permission") return true;
+  return (agent.status === "running" || agent.status === "initializing")
+    && agent.requiresAttention
+    && agent.attentionReason !== "finished"
+    && agent.attentionReason !== "error";
+}
 
 function WorkingTime({ since }: { since: string | null }) {
   const [mounted] = React.useState(Date.now);
@@ -37,16 +47,18 @@ function ThreadRow({ reference, shelf, pending, change, view }: {
   const agent = useAgent(reference);
   if (!agent) return null;
   const failed = agent.status === "error" || agent.attentionReason === "error";
-  const done = agent.status === "idle" && agent.attentionReason === "finished";
+  const needsInput = isWaitingForInput(agent);
+  const done = !needsInput && agent.status === "idle" && agent.attentionReason === "finished";
   return <ThreadCard reference={reference} workspace={agent.workspace} shelf={shelf} pending={pending}
     change={change} view={view} title={agent.title || "Untitled thread"} provider={agent.provider}
-    activity={agent.lastActivityAt} failed={failed} done={done} attention={agent.requiresAttention && !done} />;
+    activity={agent.lastActivityAt} failed={failed} needsInput={needsInput} done={done}
+    attention={agent.requiresAttention && !done && !needsInput} />;
 }
 
 function ThreadCard({ reference, workspace, shelf, pending, change, view, title, provider, activity,
-  failed, done, attention }: {
+  failed, needsInput, done, attention }: {
   reference: AgentRef; workspace: WorkspaceRef; shelf: Shelf; pending: boolean; change: Change; view: Props;
-  title: string; provider: string; activity: string; failed: boolean; done: boolean; attention: boolean;
+  title: string; provider: string; activity: string; failed: boolean; needsInput: boolean; done: boolean; attention: boolean;
 }) {
   const item = useWorkspace(workspace);
   const hosts = useHosts();
@@ -81,21 +93,25 @@ function ThreadCard({ reference, workspace, shelf, pending, change, view, title,
   const selected = view.active.agent?.key === reference.key;
   const working = shelf === "working";
   const settled = shelf === "settled";
-  const card = !settled && (working || done);
+  const card = !settled && (working || done || needsInput);
   const brand = providerIcons[provider === "claude-code" ? "claude" : provider];
   const minutes = Math.max(0, Math.floor((Date.now() - Date.parse(activity)) / 60000));
   const age = !Number.isFinite(minutes) ? "" : minutes < 1 ? "now" : minutes < 60 ? minutes + "m" :
     minutes < 1440 ? Math.floor(minutes / 60) + "h" : Math.floor(minutes / 1440) + "d";
-  const status = settled ? "Settled" : failed ? "Failed" : working ? "Working" : done ? "Done" : attention ? "Needs attention" : age;
+  const status = settled ? "Settled" : failed ? "Failed" : needsInput ? "Needs input" : working ? "Working" : done ? "Done" : attention ? "Needs attention" : age;
   const project = item.projectDisplayName;
   const host = hosts.find(entry => entry.serverId === reference.hostId)?.label ?? item.name;
   const action = settled ? "Restore" : "Settle";
-  return <View ref={cardRef} style={[s.card, { backgroundColor: card || selected || hover ? colors.surface2 : colors.surface0 }]}>
+  return <View ref={cardRef} style={[
+    s.card,
+    { backgroundColor: card || selected || hover ? colors.surface2 : colors.surface0 },
+    !settled && needsInput && { borderLeftWidth: 3, borderLeftColor: colors.statusWarning },
+  ]}>
     <Pressable accessibilityRole="button" accessibilityLabel={[title, project, provider, status].join(", ")}
       accessibilityState={{ selected }} onPress={() => view.navigation.openAgent(reference)}
       onLongPress={() => { if (Platform.OS !== "web") { setMenuError(""); setMenuPage("main"); setMenuOpen(true); } }}
       onHoverIn={() => setHover(true)} onHoverOut={() => setHover(false)}
-      style={{ paddingHorizontal: 10, paddingVertical: settled ? 5 : 8 }}>
+      style={{ paddingLeft: !settled && needsInput ? 7 : 10, paddingRight: 10, paddingVertical: settled ? 5 : 8 }}>
       <View style={s.line}>
         {settled || card ? <View style={[s.initials, { backgroundColor: settled ? colors.surface2 : "#38232c" }]}>
           <Text style={{ fontSize: 9, fontWeight: "700", color: settled ? colors.foregroundMuted : "#ff708c" }}>
@@ -109,6 +125,10 @@ function ThreadCard({ reference, workspace, shelf, pending, change, view, title,
         <View style={{ marginRight: 25 }}>
           {settled ? <Text style={[s.small, { color: colors.foregroundMuted }]}>{age}</Text> :
             failed ? <Icon name="CircleX" size={14} color={colors.statusDanger} /> :
+            needsInput ? <View style={s.status}>
+              <Icon name="CircleAlert" size={14} color={colors.statusWarning} />
+              <Text style={[s.statusLabel, { color: colors.statusWarning }]}>Needs input</Text>
+            </View> :
             working ? <WorkingTime since={item.status === "running" ? item.statusEnteredAt : null} /> :
             done ? <View style={s.status}>
               <Icon name="CircleCheck" size={14} color={colors.statusSuccess} />
@@ -119,7 +139,7 @@ function ThreadCard({ reference, workspace, shelf, pending, change, view, title,
         </View>
       </View>
       {!settled && <>
-        <Text numberOfLines={1} style={[s.title, { color: colors.foreground, fontWeight: selected || done ? "600" : "400" }]}>{title}</Text>
+        <Text numberOfLines={1} style={[s.title, { color: colors.foreground, fontWeight: selected || done || needsInput ? "600" : "400" }]}>{title}</Text>
         <View style={[s.line, { minHeight: 16 }]}>
           {card && <Icon name="Server" size={13} color={colors.foregroundMuted} />}
           <Text numberOfLines={1} style={[s.small, s.grow, { color: colors.foregroundMuted }]}>
@@ -332,6 +352,8 @@ function Inbox(view: Props) {
       return settled || !selectedProject || projectKey === selectedProject.key;
     },
     orderBy: (left, right) => {
+      const inputOrder = Number(isWaitingForInput(right)) - Number(isWaitingForInput(left));
+      if (inputOrder) return inputOrder;
       const pinOrder = Number(pinnedKeys.has(right.workspace.key)) - Number(pinnedKeys.has(left.workspace.key));
       return pinOrder || right.createdAt.localeCompare(left.createdAt);
     },
@@ -339,7 +361,7 @@ function Inbox(view: Props) {
       if (isSettled(agent.ref.key, agent.metadata?.[settledKey])) {
         return "settled:" + (projectByWorkspace.get(agent.workspace.key) ?? "");
       }
-      if (agent.attentionReason !== "error" && (agent.status === "running" || agent.status === "initializing")) return "working";
+      if (!isWaitingForInput(agent) && agent.attentionReason !== "error" && (agent.status === "running" || agent.status === "initializing")) return "working";
       return "inbox";
     },
   });
