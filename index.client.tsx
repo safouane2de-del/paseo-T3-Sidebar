@@ -5,12 +5,11 @@ import {
   useAgent, useAgents, useHosts, usePaseo, useProject, useProjects, useWorkspace, useWorkspaces,
   type AgentRef, type PluginClientContext, type PluginSidebarViewProps, type ProjectRef, type WorkspaceRef,
 } from "@getpaseo/plugin/client";
-import { Icon, copyText } from "@getpaseo/plugin/client/ui";
+import { Icon, ProjectIcon, ProviderIcon, copyText } from "@getpaseo/plugin/client/ui";
 import {
   attachContextMenu, attachVerticalResizeHandle, getPopoverPosition, installPopoverStyles,
   loadSectionHeights, saveSectionHeights, type ResizeHandleVisualState, type StoredSectionHeights,
 } from "./client/web";
-import { providerIcons } from "./client/provider-icons";
 
 const settledKey = "thread-inbox.settled";
 const MIN_SECTION_HEIGHT = 56;
@@ -285,7 +284,6 @@ function ThreadCard({ reference, workspace, shelf, pending, change, view, title,
   const settled = shelf === "settled";
   const muted = settled && !selected && !hover;
   const card = !settled && (working || done || needsInput);
-  const brand = providerIcons[provider === "claude-code" ? "claude" : provider];
   const minutes = Math.max(0, Math.floor((Date.now() - Date.parse(activity)) / 60000));
   const age = !Number.isFinite(minutes) ? "" : minutes < 1 ? "now" : minutes < 60 ? minutes + "m" :
     minutes < 1440 ? Math.floor(minutes / 60) + "h" : Math.floor(minutes / 1440) + "d";
@@ -295,7 +293,7 @@ function ThreadCard({ reference, workspace, shelf, pending, change, view, title,
   const action = settled ? "Restore" : "Settle";
   return <View ref={cardRef} style={[
     s.card,
-    { backgroundColor: card || selected || hover ? colors.surface2 : colors.surface0 },
+    { backgroundColor: card || selected || hover ? colors.surface2 : "transparent" },
     !settled && needsInput && { borderLeftWidth: 3, borderLeftColor: colors.statusWarning },
   ]}>
     <Pressable accessibilityRole="button" accessibilityLabel={[title, project, provider, status].join(", ")}
@@ -305,7 +303,7 @@ function ThreadCard({ reference, workspace, shelf, pending, change, view, title,
       style={[s.cardBody, !settled && needsInput && s.cardBodyNeedsInput, settled && s.cardBodySettled,
         muted && s.settledMuted]}>
       <View style={[s.line, settled && s.lineSettled]}>
-        <Icon name="Folder" size={12} color={colors.foregroundMuted} />
+        <ProjectIcon project={item.project} size={16} />
         <Text numberOfLines={1} style={[s.small, s.grow, { color: colors.foregroundMuted }]}>{project}</Text>
         <View style={{ marginRight: 22 }}>
           {settled ? <Text style={[s.small, { color: colors.foregroundMuted }]}>{age}</Text> :
@@ -332,7 +330,7 @@ function ThreadCard({ reference, workspace, shelf, pending, change, view, title,
           {card ? host : item.branch || item.name}
         </Text>
         <View accessibilityRole="image" accessibilityLabel={provider}>
-          <Icon icon={brand ?? "Bot"} size={15} color={colors.foregroundMuted} />
+          <ProviderIcon provider={provider} hostId={reference.hostId} size={15} color={colors.foregroundMuted} />
         </View>
       </View>}
     </Pressable>
@@ -422,14 +420,14 @@ function ThreadCard({ reference, workspace, shelf, pending, change, view, title,
   </View>;
 }
 
-function PopoverOption({ label, selected, colors, onPress }: {
-  label: string; selected: boolean; colors: Colors; onPress: () => void;
+function PopoverOption({ icon, label, selected, colors, onPress }: {
+  icon: React.ReactNode; label: string; selected: boolean; colors: Colors; onPress: () => void;
 }) {
   const [hover, setHover] = React.useState(false);
-  return <Pressable accessibilityRole="button" accessibilityState={{ selected }}
+  return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected }}
     onHoverIn={() => setHover(true)} onHoverOut={() => setHover(false)}
     onPress={onPress} style={[s.popoverRow, (selected || hover) && { backgroundColor: colors.surface2 }]}>
-    <Icon name="Folder" size={14} color={colors.foregroundMuted} />
+    {icon}
     <Text numberOfLines={1} style={[s.projectLabel, { color: colors.foreground }]}>{label}</Text>
     {selected && <Icon name="Check" size={13} color={colors.foreground} />}
   </Pressable>;
@@ -440,7 +438,8 @@ function ProjectChoice({ project, selected, colors, pick }: {
 }) {
   const item = useProject(project);
   if (!item) return null;
-  return <PopoverOption label={item.displayName} selected={selected} colors={colors}
+  return <PopoverOption icon={<ProjectIcon project={project} size={16} />} label={item.displayName}
+    selected={selected} colors={colors}
     onPress={() => pick(item.displayName)} />;
 }
 
@@ -679,7 +678,7 @@ function Inbox(view: Props) {
   const rows = (shelf: Shelf) => shelves.find(group => group.key === shelf)?.items.map(reference =>
     <ThreadRow key={reference.key} reference={reference} shelf={shelf} pending={pending.has(reference.key)} change={change} view={view} />);
 
-  return <View testID="thread-inbox-layout" style={[s.panel, { backgroundColor: colors.surface0 }]}>
+  return <View testID="thread-inbox-layout" style={s.panel}>
     <View style={[s.sectionHeader, { minHeight: view.layout.compact ? 40 : 32 }]}>
       <Text style={[s.label, s.grow, { color: colors.foregroundMuted }]}>Inbox</Text>
       {selectedProject && scope ? <View ref={filterRef} style={[s.filterChip, { backgroundColor: colors.surface2, borderColor: colors.border }]}>
@@ -728,7 +727,8 @@ function Inbox(view: Props) {
             </Pressable>}
           </View>}
           <ScrollView style={s.popoverList} contentContainerStyle={s.popoverListContent} keyboardShouldPersistTaps="handled">
-            {(!projectQuery || "all projects".includes(projectQuery)) && <PopoverOption label="All projects"
+            {(!projectQuery || "all projects".includes(projectQuery)) && <PopoverOption
+              icon={<Icon name="Folder" size={16} color={colors.foregroundMuted} />} label="All projects"
               selected={!selectedProject} colors={colors} onPress={() => { setScope(null); closePicker(); }} />}
             {matchingProjects.map(project => <ProjectChoice key={project.key} project={project} colors={colors}
               selected={selectedProject?.key === project.key} pick={name => { setScope({ key: project.key, name }); closePicker(); }} />)}
