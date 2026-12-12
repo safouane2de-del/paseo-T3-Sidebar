@@ -1,6 +1,6 @@
 T3-Sidebar displays Paseo chats in an inbox sidebar with project filtering, a working section, and a settled section.
 
-Use the checkmark on a chat to settle it. Settled chats remain accessible under their projects and can be restored. The sidebar shows provider icons, project names and agent status.
+Use the checkmark on a chat to settle it. Settled chats remain accessible in the Settled section and can be restored. The sidebar shows provider icons, project names and agent status.
 
 Requires Paseo 0.18.1 or later. Select T3-Sidebar under Settings > Sidebar. Navigation and chat search use Paseo's standard sidebar controls.
 

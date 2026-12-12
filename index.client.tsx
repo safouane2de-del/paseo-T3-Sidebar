@@ -283,6 +283,7 @@ function ThreadCard({ reference, workspace, shelf, pending, change, view, title,
   const selected = view.active.agent?.key === reference.key;
   const working = shelf === "working";
   const settled = shelf === "settled";
+  const muted = settled && !selected && !hover;
   const card = !settled && (working || done || needsInput);
   const brand = providerIcons[provider === "claude-code" ? "claude" : provider];
   const minutes = Math.max(0, Math.floor((Date.now() - Date.parse(activity)) / 60000));
@@ -301,18 +302,12 @@ function ThreadCard({ reference, workspace, shelf, pending, change, view, title,
       accessibilityState={{ selected }} onPress={() => view.navigation.openAgent(reference)}
       onLongPress={() => { if (Platform.OS !== "web") { setMenuError(""); setMenuPage("main"); setMenuOpen(true); } }}
       onHoverIn={() => setHover(true)} onHoverOut={() => setHover(false)}
-      style={{ paddingLeft: !settled && needsInput ? 7 : 10, paddingRight: 10, paddingVertical: settled ? 5 : 8 }}>
-      <View style={s.line}>
-        {settled || card ? <View style={[s.initials, { backgroundColor: settled ? colors.surface2 : "#38232c" }]}>
-          <Text style={{ fontSize: 9, fontWeight: "700", color: settled ? colors.foregroundMuted : "#ff708c" }}>
-            {project.slice(0, 2).toUpperCase()}
-          </Text>
-        </View> : <Icon name="Folder" size={12} color={colors.foregroundMuted} />}
-        {settled ? <View style={s.grow}>
-          <Text numberOfLines={1} style={{ fontSize: 13, fontWeight: selected ? "600" : "400", color: colors.foreground }}>{title}</Text>
-          <Text numberOfLines={1} style={[s.small, { color: colors.foregroundMuted }]}>{project}</Text>
-        </View> : <Text numberOfLines={1} style={[s.small, s.grow, { color: colors.foregroundMuted }]}>{project}</Text>}
-        <View style={{ marginRight: 25 }}>
+      style={[s.cardBody, !settled && needsInput && s.cardBodyNeedsInput, settled && s.cardBodySettled,
+        muted && s.settledMuted]}>
+      <View style={[s.line, settled && s.lineSettled]}>
+        <Icon name="Folder" size={12} color={colors.foregroundMuted} />
+        <Text numberOfLines={1} style={[s.small, s.grow, { color: colors.foregroundMuted }]}>{project}</Text>
+        <View style={{ marginRight: 22 }}>
           {settled ? <Text style={[s.small, { color: colors.foregroundMuted }]}>{age}</Text> :
             failed ? <Icon name="CircleX" size={14} color={colors.statusDanger} /> :
             needsInput ? <View style={s.status}>
@@ -328,18 +323,18 @@ function ThreadCard({ reference, workspace, shelf, pending, change, view, title,
             <Text style={[s.small, { color: colors.foregroundMuted }]}>{age}</Text>}
         </View>
       </View>
-      {!settled && <>
-        <Text numberOfLines={1} style={[s.title, { color: colors.foreground, fontWeight: selected || done || needsInput ? "600" : "400" }]}>{title}</Text>
-        <View style={[s.line, { minHeight: 16 }]}>
-          {card && <Icon name="Server" size={13} color={colors.foregroundMuted} />}
-          <Text numberOfLines={1} style={[s.small, s.grow, { color: colors.foregroundMuted }]}>
-            {card ? host : item.branch ? "\u2442  " + item.branch : item.name}
-          </Text>
-          <View accessibilityRole="image" accessibilityLabel={provider}>
-            <Icon icon={brand ?? "Bot"} size={15} color={colors.foregroundMuted} />
-          </View>
+      <Text numberOfLines={1} style={[settled ? s.settledTitle : s.title,
+        { color: colors.foreground, fontWeight: selected || (!settled && (done || needsInput)) ? "600" : "400" }]}>{title}</Text>
+      {!settled && <View style={[s.line, { minHeight: 16 }]}>
+        {card ? <Icon name="Server" size={12} color={colors.foregroundMuted} /> :
+          item.branch ? <Icon name="GitBranch" size={12} color={colors.foregroundMuted} /> : null}
+        <Text numberOfLines={1} style={[s.small, s.grow, { color: colors.foregroundMuted }]}>
+          {card ? host : item.branch || item.name}
+        </Text>
+        <View accessibilityRole="image" accessibilityLabel={provider}>
+          <Icon icon={brand ?? "Bot"} size={15} color={colors.foregroundMuted} />
         </View>
-      </>}
+      </View>}
     </Pressable>
     <Modal transparent visible={menuOpen} animationType="fade" onRequestClose={() => setMenuOpen(false)}>
       <View style={s.menuBackdrop}>
@@ -421,7 +416,7 @@ function ThreadCard({ reference, workspace, shelf, pending, change, view, title,
     <Pressable accessibilityRole="button" accessibilityLabel={action + " " + title}
       onHoverIn={() => setHover(true)} onHoverOut={() => setHover(false)}
       disabled={pending} onPress={() => change(reference, !settled, title)}
-      style={[s.action, { opacity: pending ? 0.45 : 1 }]}>
+      style={[s.action, settled && s.actionSettled, muted && s.settledMuted, pending && { opacity: 0.45 }]}>
       <Icon name={settled ? "Undo2" : "Check"} size={14} color={colors.foregroundMuted} />
     </Pressable>
   </View>;
@@ -449,32 +444,6 @@ function ProjectChoice({ project, selected, colors, pick }: {
     onPress={() => pick(item.displayName)} />;
 }
 
-function SettledProject({ project, chats, renderChat, colors }: {
-  project: ProjectRef;
-  chats: readonly AgentRef[];
-  renderChat: (reference: AgentRef) => React.ReactNode;
-  colors: Colors;
-}) {
-  const item = useProject(project);
-  const [expanded, setExpanded] = React.useState<boolean | null>(null);
-  const open = expanded ?? chats.length > 0;
-  if (!item) return null;
-  return <View>
-    <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }}
-      accessibilityLabel={item.displayName + ", " + chats.length + " settled chats"}
-      onPress={() => setExpanded(!open)} style={s.projectRow}>
-      <Icon name="Folder" size={14} color={colors.foregroundMuted} />
-      <Text numberOfLines={1} style={[s.projectLabel, { color: colors.foreground }]}>{item.displayName}</Text>
-      <Text style={[s.small, { color: colors.foregroundMuted }]}>{chats.length}</Text>
-      <Icon name={open ? "ChevronDown" : "ChevronRight"} size={12} color={colors.foregroundMuted} />
-    </Pressable>
-    {open && <View style={s.settledProjectChats}>
-      {chats.length > 0 ? chats.map(renderChat) :
-        <Text style={[s.message, { color: colors.foregroundMuted }]}>No settled chats yet</Text>}
-    </View>}
-  </View>;
-}
-
 function ShelfButton({ label, count, open, toggle, view }: {
   label: string; count: number; open: boolean; toggle: () => void; view: Props;
 }) {
@@ -499,7 +468,7 @@ function Inbox(view: Props) {
   const filterRef = React.useRef<any>(null);
   const [projectSearch, setProjectSearch] = React.useState("");
   const [workingOpen, setWorkingOpen] = React.useState(true);
-  const [settledOpen, setSettledOpen] = React.useState(true);
+  const [settledOpen, setSettledOpen] = React.useState(false);
   const [sectionHeights, setSectionHeights] = React.useState<StoredSectionHeights>(loadSectionHeights);
   const [sectionsHeight, setSectionsHeight] = React.useState(0);
   const [errorHeight, setErrorHeight] = React.useState(0);
@@ -543,25 +512,31 @@ function Inbox(view: Props) {
     where: agent => {
       // Hide background helper agents from all top-level shelves.
       if (agent.background) return false;
-      // Check workspace visibility before settled state so settled threads in background workspaces stay hidden.
+      // Check workspace visibility so threads in background workspaces stay hidden from every shelf.
       const projectKey = projectByWorkspace.get(agent.workspace.key);
       if (projectKey === undefined) return false;
       // Hide subagents whose parent is visible in the same workspace; keep cross-workspace and orphaned children reachable.
       if (agent.parentAgent && workspaceByAgent.get(agent.parentAgent.key) === agent.workspace.key) return false;
-      // Keep settled threads available for the cross-project Settled drawer; scope Inbox and Working to the selected project.
-      const settled = isSettled(agent.ref.key, agent.metadata?.[settledKey]);
-      return settled || !selectedProject || projectKey === selectedProject.key;
+      // Scope Inbox, Working, and Settled to the selected project.
+      return !selectedProject || projectKey === selectedProject.key;
     },
     orderBy: (left, right) => {
+      // Compare settled and active threads separately so each shelf can use its own order.
+      const leftSettled = isSettled(left.ref.key, left.metadata?.[settledKey]);
+      const rightSettled = isSettled(right.ref.key, right.metadata?.[settledKey]);
+      if (leftSettled !== rightSettled) return Number(leftSettled) - Number(rightSettled);
+      // Order settled threads by recent activity and ignore workspace pins.
+      if (leftSettled) {
+        return right.lastActivityAt.localeCompare(left.lastActivityAt)
+          || right.createdAt.localeCompare(left.createdAt);
+      }
       const inputOrder = Number(isWaitingForInput(right)) - Number(isWaitingForInput(left));
       if (inputOrder) return inputOrder;
       const pinOrder = Number(pinnedKeys.has(right.workspace.key)) - Number(pinnedKeys.has(left.workspace.key));
       return pinOrder || right.createdAt.localeCompare(left.createdAt);
     },
     groupBy: agent => {
-      if (isSettled(agent.ref.key, agent.metadata?.[settledKey])) {
-        return "settled:" + (projectByWorkspace.get(agent.workspace.key) ?? "");
-      }
+      if (isSettled(agent.ref.key, agent.metadata?.[settledKey])) return "settled";
       if (!isWaitingForInput(agent) && agent.attentionReason !== "error" && (agent.status === "running" || agent.status === "initializing")) return "working";
       return "inbox";
     },
@@ -700,16 +675,9 @@ function Inbox(view: Props) {
       onStep={deltaY => stepResize(target, deltaY)}
     />
   );
-  const settledGroups = shelves.filter(group => group.key.startsWith("settled:"));
-  const settledCount = settledGroups.reduce((total, group) => total + group.items.length, 0);
-  const chatsByProject = new Map(settledGroups.map(group => [group.key.slice("settled:".length), group.items]));
-  const projectKeys = new Set(projects.map(project => project.key));
-  const otherSettledChats = settledGroups.flatMap(group =>
-    projectKeys.has(group.key.slice("settled:".length)) ? [] : group.items);
-  const renderChat = (reference: AgentRef, shelf: Shelf) =>
-    <ThreadRow key={reference.key} reference={reference} shelf={shelf} pending={pending.has(reference.key)} change={change} view={view} />;
-  const rows = (shelf: "inbox" | "working") => shelves.find(group => group.key === shelf)?.items.map(reference =>
-    renderChat(reference, shelf));
+  const settledCount = shelves.find(group => group.key === "settled")?.items.length ?? 0;
+  const rows = (shelf: Shelf) => shelves.find(group => group.key === shelf)?.items.map(reference =>
+    <ThreadRow key={reference.key} reference={reference} shelf={shelf} pending={pending.has(reference.key)} change={change} view={view} />);
 
   return <View testID="thread-inbox-layout" style={[s.panel, { backgroundColor: colors.surface0 }]}>
     <View style={[s.sectionHeader, { minHeight: view.layout.compact ? 40 : 32 }]}>
@@ -800,12 +768,10 @@ function Inbox(view: Props) {
         keyboardShouldPersistTaps="handled"
         onLayout={event => { measuredHeightsRef.current.settled = event.nativeEvent.layout.height; }}
       >
-        {projects.map(project => <SettledProject key={project.key} project={project}
-          chats={chatsByProject.get(project.key) ?? []} colors={colors}
-          renderChat={reference => renderChat(reference, "settled")} />)}
-        {otherSettledChats.map(reference => renderChat(reference, "settled"))}
-        {projects.length === 0 && settledCount === 0 &&
-          <Text style={[s.message, { color: colors.foregroundMuted }]}>No projects yet</Text>}
+        {rows("settled")}
+        {settledCount === 0 && <Text style={[s.message, { color: colors.foregroundMuted }]}>
+          {selectedProject ? "No settled chats in this project" : "No settled chats yet"}
+        </Text>}
       </ScrollView>}
     </View>
   </View>;
@@ -836,18 +802,23 @@ const s = StyleSheet.create({
   popoverList: { maxHeight: 296 },
   popoverListContent: { padding: 4 },
   popoverRow: { minHeight: 30, flexDirection: "row", gap: 8, alignItems: "center", paddingHorizontal: 8, borderRadius: 6 },
-  projectRow: { minHeight: 32, flexDirection: "row", gap: 8, alignItems: "center", paddingHorizontal: 8, borderRadius: 4 },
-  settledProjectChats: { paddingLeft: 12 },
   projectLabel: { flex: 1, fontSize: 13, fontWeight: "500" },
   list: { paddingHorizontal: 6, paddingVertical: 4 },
-  card: { marginHorizontal: 4, marginVertical: 1, borderRadius: 6 },
+  card: { marginVertical: 1, borderRadius: 6 },
+  cardBody: { paddingHorizontal: 8, paddingVertical: 8 },
+  // Keep content on the same column when the 3px needs-input border is present.
+  cardBodyNeedsInput: { paddingLeft: 5 },
+  cardBodySettled: { paddingVertical: 5 },
+  settledMuted: { opacity: 0.7 },
   line: { flexDirection: "row", alignItems: "center", minHeight: 20, gap: 6 },
-  initials: { minWidth: 18, borderRadius: 4, height: 16, justifyContent: "center", alignItems: "center" },
+  lineSettled: { minHeight: 18 },
   status: { flexDirection: "row", alignItems: "center", gap: 4 },
   statusLabel: { fontSize: 12, fontWeight: "600" },
   title: { fontSize: 14, lineHeight: 20, marginVertical: 2 },
+  settledTitle: { fontSize: 13, lineHeight: 18, marginTop: 1 },
   small: { fontSize: 11, lineHeight: 16 },
-  action: { position: "absolute", right: 2, top: 2, width: 30, height: 30, alignItems: "center", justifyContent: "center" },
+  action: { position: "absolute", right: 0, top: 3, width: 30, height: 30, alignItems: "center", justifyContent: "center" },
+  actionSettled: { top: -1 },
   toggle: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 14 },
   label: { fontSize: 12, fontWeight: "500" },
   sections: { flex: 1, minHeight: 0 },
