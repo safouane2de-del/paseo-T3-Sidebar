@@ -303,8 +303,9 @@ function Inbox(view: Props) {
   const [error, setError] = React.useState("");
   const [pending, setPending] = React.useState<ReadonlyMap<string, boolean>>(new Map());
   const locks = React.useRef(new Set<string>());
-  const projectQuery = projectSearch.trim().toLowerCase();
   const projects = useProjects({ orderBy: "displayName" });
+  const showProjectSearch = projects.length > 5;
+  const projectQuery = showProjectSearch ? projectSearch.trim().toLowerCase() : "";
   const matchingProjects = useProjects({
     orderBy: "displayName", where: project => project.displayName.toLowerCase().includes(projectQuery),
   });
@@ -363,6 +364,7 @@ function Inbox(view: Props) {
 
   function closePicker() {
     setPicker(false);
+    setFilterHover(false);
     setProjectSearch("");
   }
 
@@ -371,6 +373,7 @@ function Inbox(view: Props) {
       closePicker();
       return;
     }
+    setFilterHover(false);
     setPopoverPosition(getPopoverPosition(filterRef.current, 236, 340));
     setPicker(true);
   }
@@ -413,19 +416,25 @@ function Inbox(view: Props) {
       {selectedProject && scope ? <View ref={filterRef} style={[s.filterChip, { backgroundColor: colors.surface2, borderColor: colors.border }]}>
         <Pressable accessibilityRole="button"
           accessibilityLabel={"Filter by project, " + scope.name}
-          accessibilityState={{ expanded: picker }} onPress={togglePicker} style={s.filterChipTrigger}>
+          accessibilityState={{ expanded: picker }} onPress={togglePicker}
+          style={[s.filterChipTrigger, view.layout.compact && s.filterChipTriggerCompact]}>
           <Icon name="ListFilter" size={12} color={colors.foregroundMuted} />
           <Text numberOfLines={1} style={[s.filterChipLabel, { color: colors.foreground }]}>{scope.name}</Text>
         </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel="Clear project filter"
-          onPress={() => { setScope(null); closePicker(); }} style={s.filterChipClear}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Clear project filter" hitSlop={4}
+          onPress={() => { setScope(null); closePicker(); }}
+          style={[s.filterChipClear, view.layout.compact && s.filterChipClearCompact]}>
           <Icon name="X" size={12} color={colors.foregroundMuted} />
         </Pressable>
       </View> : <Pressable ref={filterRef} accessibilityRole="button" accessibilityLabel="Filter by project"
-        accessibilityState={{ expanded: picker }}
+        accessibilityState={{ expanded: picker }} hitSlop={4}
         onHoverIn={() => setFilterHover(true)} onHoverOut={() => setFilterHover(false)}
         onPress={togglePicker}
-        style={[s.filterIconButton, (filterHover || picker) && { backgroundColor: colors.surface2 }]}>
+        style={[
+          s.filterIconButton,
+          view.layout.compact && s.filterIconButtonCompact,
+          (filterHover || picker) && { backgroundColor: colors.surface2 },
+        ]}>
         <Icon name="ListFilter" size={14} color={picker || filterHover ? colors.foreground : colors.foregroundMuted} />
       </Pressable>}
     </View>
@@ -439,13 +448,13 @@ function Inbox(view: Props) {
             : null,
           { backgroundColor: colors.surface1, borderColor: colors.border },
         ]}>
-          {projects.length > 5 && <View style={[s.popoverSearch, { borderBottomColor: colors.border }]}>
+          {showProjectSearch && <View style={[s.popoverSearch, { borderBottomColor: colors.border }]}>
             <Icon name="Search" size={13} color={colors.foregroundMuted} />
             <TextInput autoFocus accessibilityLabel="Filter projects" placeholder="Filter projects..."
               value={projectSearch} onChangeText={setProjectSearch} placeholderTextColor={colors.foregroundMuted}
               autoCorrect={false} autoCapitalize="none" style={[s.popoverSearchInput, { color: colors.foreground }]} />
-            {projectSearch !== "" && <Pressable accessibilityRole="button" accessibilityLabel="Clear project search"
-              onPress={() => setProjectSearch("")} style={s.filterChipClear}>
+            {projectSearch !== "" && <Pressable accessibilityRole="button" accessibilityLabel="Clear project search" hitSlop={4}
+              onPress={() => setProjectSearch("")} style={[s.filterChipClear, view.layout.compact && s.filterChipClearCompact]}>
               <Icon name="X" size={12} color={colors.foregroundMuted} />
             </Pressable>}
           </View>}
@@ -492,10 +501,13 @@ const s = StyleSheet.create({
   grow: { flex: 1, minWidth: 0 },
   sectionHeader: { flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 14, paddingRight: 10 },
   filterIconButton: { width: 26, height: 26, borderRadius: 6, alignItems: "center", justifyContent: "center" },
+  filterIconButtonCompact: { width: 36, height: 36 },
   filterChip: { flexDirection: "row", alignItems: "center", borderRadius: 6, borderWidth: StyleSheet.hairlineWidth, maxWidth: 168 },
   filterChipTrigger: { flexDirection: "row", alignItems: "center", gap: 5, paddingLeft: 7, paddingRight: 4, minHeight: 24, maxWidth: 144 },
+  filterChipTriggerCompact: { minHeight: 34 },
   filterChipLabel: { flexShrink: 1, fontSize: 12, fontWeight: "500" },
   filterChipClear: { width: 22, height: 24, alignItems: "center", justifyContent: "center" },
+  filterChipClearCompact: { width: 32, height: 34 },
   popover: { width: 236, maxHeight: 340, alignSelf: "center", borderWidth: StyleSheet.hairlineWidth, borderRadius: 10, overflow: "hidden",
     shadowColor: "#000", shadowOpacity: 0.35, shadowRadius: 16, shadowOffset: { width: 0, height: 6 } },
   popoverSearch: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, borderBottomWidth: StyleSheet.hairlineWidth },
