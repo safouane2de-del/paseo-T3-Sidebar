@@ -294,7 +294,7 @@ function Inbox(view: Props) {
   const selectedProject = projects.find(project => project.key === scope?.key);
   const pinnedWorkspaces = useWorkspaces({ where: item => item.pinnedAt !== null });
   const pinnedKeys = React.useMemo(() => new Set(pinnedWorkspaces.map(item => item.key)), [pinnedWorkspaces]);
-  const workspaceGroups = useWorkspaces({ groupBy: item => item.project.key });
+  const workspaceGroups = useWorkspaces({ where: item => !item.background, groupBy: item => item.project.key });
   const projectByWorkspace = React.useMemo(() => {
     const lookup = new Map<string, string>();
     for (const group of workspaceGroups) {
@@ -305,10 +305,13 @@ function Inbox(view: Props) {
   const isSettled = (key: string, stored: unknown) => pending.get(key) ?? (stored === true);
   const shelves = useAgents({
     where: agent => !agent.background
+      && !agent.parentAgent
+      && !agent.parentAgentId
+      && projectByWorkspace.has(agent.workspace.key)
       && (!query || (agent.title || "Untitled thread").toLowerCase().includes(query))
       && (isSettled(agent.ref.key, agent.metadata?.[settledKey]) ||
-        (projectByWorkspace.has(agent.workspace.key) &&
-          (!selectedProject || projectByWorkspace.get(agent.workspace.key) === selectedProject.key))),
+        !selectedProject ||
+        projectByWorkspace.get(agent.workspace.key) === selectedProject.key),
     orderBy: (left, right) => {
       const pinOrder = Number(pinnedKeys.has(right.workspace.key)) - Number(pinnedKeys.has(left.workspace.key));
       return pinOrder || right.createdAt.localeCompare(left.createdAt);
