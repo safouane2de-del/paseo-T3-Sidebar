@@ -2,7 +2,7 @@
 
 <img src="assets/sidebar.png" alt="T3-Sidebar with private chat details covered" width="400">
 
-A sidebar for Paseo with chat search, project filtering, working chats, and a settled shelf.
+A sidebar for Paseo with project filtering, working chats, and a settled shelf.
 
 ## What's new in 1.1.0
 
@@ -16,6 +16,6 @@ The checkmark settles a chat. Restore it from the Settled section. The project a
 
 On desktop, right-click a chat for actions including settling, copying its workspace path, renaming or pinning its workspace, editing workspace labels, and archiving its workspace. Workspace actions affect all chats in that workspace. Left-click opens the chat.
 
-Requires Paseo 0.18.1 or later. The desktop navigation menu uses Paseo desktop web controls. The sidebar stores settlement in agent metadata on the originating host. It reads project, workspace and agent data from connected hosts.
+Requires Paseo 0.18.1 or later. The sidebar relies on Paseo's built-in sidebar header and navigation controls. It stores settlement in agent metadata on the originating host and reads project, workspace, and agent data from connected hosts.
 
-The provider and Paseo logo assets are from Paseo and are covered by LICENSE.paseo. The initial sidebar design was informed by bb-plugin-t3sidebar, whose license is included in LICENSE.upstream.
+The provider icon assets are from Paseo and are covered by LICENSE.paseo. The initial sidebar design was informed by bb-plugin-t3sidebar, whose license is included in LICENSE.upstream.
