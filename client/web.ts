@@ -84,14 +84,16 @@ export function saveSectionHeights(heights: StoredSectionHeights): void {
   }
 }
 
+export type ResizeHandleVisualState = "idle" | "hover" | "dragging";
+
 export interface VerticalResizeCallbacks {
   label: string;
   onStart: () => void;
   onMove: (deltaY: number) => void;
-  onEnd: (didDrag: boolean) => void;
+  onEnd: () => void;
   onReset: () => void;
   onStep: (deltaY: number) => void;
-  onStateChange: (state: { hovered: boolean; dragging: boolean; focused: boolean }) => void;
+  onStateChange: (state: ResizeHandleVisualState) => void;
 }
 
 export function attachVerticalResizeHandle(
@@ -106,14 +108,6 @@ export function attachVerticalResizeHandle(
     return () => {};
   }
 
-  const previousCursor = element.style.cursor;
-  const previousTouchAction = element.style.touchAction;
-  const previousOutline = element.style.outline;
-  const previousRole = element.getAttribute("role");
-  const previousOrientation = element.getAttribute("aria-orientation");
-  const previousAriaLabel = element.getAttribute("aria-label");
-  const previousTabIndex = element.getAttribute("tabindex");
-
   element.style.cursor = "row-resize";
   element.style.touchAction = "none";
   element.style.outline = "none";
@@ -123,23 +117,23 @@ export function attachVerticalResizeHandle(
   element.tabIndex = 0;
 
   let hovered = false;
-  let dragging = false;
   let focused = false;
   let activePointerId: number | null = null;
   let startY = 0;
-  let didDrag = false;
+  let moved = false;
   let previousBodyCursor = "";
   let previousBodyUserSelect = "";
 
-  const emitState = () => callbacks.onStateChange({ hovered, dragging, focused });
+  const emitState = () => {
+    const next: ResizeHandleVisualState = activePointerId !== null ? "dragging" : hovered || focused ? "hover" : "idle";
+    callbacks.onStateChange(next);
+  };
 
   const stopDrag = (notify: boolean, emit = true) => {
     if (activePointerId === null) return;
     const pointerId = activePointerId;
-    const moved = didDrag;
     activePointerId = null;
-    dragging = false;
-    didDrag = false;
+    moved = false;
     window.removeEventListener("pointermove", onPointerMove);
     window.removeEventListener("pointerup", onPointerUp);
     window.removeEventListener("pointercancel", onPointerUp);
@@ -151,14 +145,14 @@ export function attachVerticalResizeHandle(
     document.body.style.cursor = previousBodyCursor;
     document.body.style.userSelect = previousBodyUserSelect;
     if (emit) emitState();
-    if (notify) callbacks.onEnd(moved);
+    if (notify) callbacks.onEnd();
   };
 
   const onPointerMove = (event: PointerEvent) => {
     if (event.pointerId !== activePointerId) return;
     const deltaY = event.clientY - startY;
-    if (!didDrag && Math.abs(deltaY) < 2) return;
-    didDrag = true;
+    if (!moved && Math.abs(deltaY) < 2) return;
+    moved = true;
     callbacks.onMove(deltaY);
   };
 
@@ -174,8 +168,7 @@ export function attachVerticalResizeHandle(
     stopDrag(false);
     activePointerId = event.pointerId;
     startY = event.clientY;
-    didDrag = false;
-    dragging = true;
+    moved = false;
     previousBodyCursor = document.body.style.cursor;
     previousBodyUserSelect = document.body.style.userSelect;
     document.body.style.cursor = "row-resize";
@@ -192,39 +185,19 @@ export function attachVerticalResizeHandle(
     window.addEventListener("pointercancel", onPointerUp);
   };
 
-  const onPointerEnter = () => {
-    hovered = true;
-    emitState();
-  };
-
-  const onPointerLeave = () => {
-    hovered = false;
-    emitState();
-  };
-
-  const onFocus = () => {
-    focused = true;
-    emitState();
-  };
-
-  const onBlur = () => {
-    focused = false;
-    emitState();
-  };
-
+  const onPointerEnter = () => { hovered = true; emitState(); };
+  const onPointerLeave = () => { hovered = false; emitState(); };
+  const onFocus = () => { focused = true; emitState(); };
+  const onBlur = () => { focused = false; emitState(); };
   const onDoubleClick = (event: MouseEvent) => {
     event.preventDefault();
     event.stopPropagation();
     callbacks.onReset();
   };
-
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key === "ArrowUp") {
+    if (event.key === "ArrowUp" || event.key === "ArrowDown") {
       event.preventDefault();
-      callbacks.onStep(-24);
-    } else if (event.key === "ArrowDown") {
-      event.preventDefault();
-      callbacks.onStep(24);
+      callbacks.onStep(event.key === "ArrowUp" ? -24 : 24);
     }
   };
 
@@ -245,16 +218,5 @@ export function attachVerticalResizeHandle(
     element.removeEventListener("blur", onBlur);
     element.removeEventListener("dblclick", onDoubleClick);
     element.removeEventListener("keydown", onKeyDown);
-    element.style.cursor = previousCursor;
-    element.style.touchAction = previousTouchAction;
-    element.style.outline = previousOutline;
-    if (previousRole === null) element.removeAttribute("role");
-    else element.setAttribute("role", previousRole);
-    if (previousOrientation === null) element.removeAttribute("aria-orientation");
-    else element.setAttribute("aria-orientation", previousOrientation);
-    if (previousAriaLabel === null) element.removeAttribute("aria-label");
-    else element.setAttribute("aria-label", previousAriaLabel);
-    if (previousTabIndex === null) element.removeAttribute("tabindex");
-    else element.setAttribute("tabindex", previousTabIndex);
   };
 }

@@ -8,7 +8,7 @@ import {
 import { Icon, copyText } from "@getpaseo/plugin/client/ui";
 import {
   attachContextMenu, attachVerticalResizeHandle, getPopoverPosition, installPopoverStyles,
-  loadSectionHeights, saveSectionHeights, type StoredSectionHeights,
+  loadSectionHeights, saveSectionHeights, type ResizeHandleVisualState, type StoredSectionHeights,
 } from "./client/web";
 import { providerIcons } from "./client/provider-icons";
 
@@ -58,13 +58,18 @@ function resolveSectionHeights({
   settledOpen: boolean;
   stored: StoredSectionHeights;
 }) {
+  const empty = {
+    workingHeight: null as number | null,
+    settledHeight: null as number | null,
+    workingMaxAuto: null as number | null,
+    settledMaxAuto: null as number | null,
+    autoCap: null as number | null,
+  };
   if (sectionsHeight <= 0) {
     return {
+      ...empty,
       workingHeight: workingShown && stored.working !== null ? Math.max(MIN_SECTION_HEIGHT, stored.working) : null,
       settledHeight: settledOpen && stored.settled !== null ? Math.max(MIN_SECTION_HEIGHT, stored.settled) : null,
-      workingMaxAuto: null as number | null,
-      settledMaxAuto: null as number | null,
-      autoCap: null as number | null,
     };
   }
   const budget = Math.max(0, sectionsHeight - fixedChromeHeight);
@@ -72,28 +77,16 @@ function resolveSectionHeights({
   const minEach = Math.min(MIN_SECTION_HEIGHT, Math.floor(budget / openCount));
   const autoCap = Math.max(minEach, Math.floor(budget * 0.4));
 
-  if (!workingShown && !settledOpen) {
-    return { workingHeight: null, settledHeight: null, workingMaxAuto: null, settledMaxAuto: null, autoCap };
-  }
-  if (workingShown && !settledOpen) {
-    const maxWorking = Math.max(minEach, budget - minEach);
-    return {
-      workingHeight: stored.working !== null ? clamp(stored.working, minEach, maxWorking) : null,
-      settledHeight: null,
-      workingMaxAuto: stored.working === null ? Math.min(autoCap, maxWorking) : null,
-      settledMaxAuto: null,
-      autoCap,
-    };
-  }
-  if (!workingShown && settledOpen) {
-    const maxSettled = Math.max(minEach, budget - minEach);
-    return {
-      workingHeight: null,
-      settledHeight: stored.settled !== null ? clamp(stored.settled, minEach, maxSettled) : null,
-      workingMaxAuto: null,
-      settledMaxAuto: stored.settled === null ? Math.min(autoCap, maxSettled) : null,
-      autoCap,
-    };
+  if (!workingShown && !settledOpen) return { ...empty, autoCap };
+
+  if (workingShown !== settledOpen) {
+    const maxSingle = Math.max(minEach, budget - minEach);
+    const storedHeight = workingShown ? stored.working : stored.settled;
+    const height = storedHeight !== null ? clamp(storedHeight, minEach, maxSingle) : null;
+    const maxAuto = storedHeight === null ? Math.min(autoCap, maxSingle) : null;
+    return workingShown
+      ? { ...empty, workingHeight: height, workingMaxAuto: maxAuto, autoCap }
+      : { ...empty, settledHeight: height, settledMaxAuto: maxAuto, autoCap };
   }
 
   const maxCombined = Math.max(2 * minEach, budget - minEach);
@@ -101,53 +94,28 @@ function resolveSectionHeights({
     const working = Math.max(minEach, stored.working);
     const settled = Math.max(minEach, stored.settled);
     if (working + settled <= maxCombined) {
-      return { workingHeight: working, settledHeight: settled, workingMaxAuto: null, settledMaxAuto: null, autoCap };
+      return { ...empty, workingHeight: working, settledHeight: settled, autoCap };
     }
     const extra = maxCombined - 2 * minEach;
     const workingExcess = working - minEach;
-    const settledExcess = settled - minEach;
-    const totalExcess = workingExcess + settledExcess;
+    const totalExcess = workingExcess + (settled - minEach);
     const workingHeight = totalExcess > 0
       ? minEach + Math.round((extra * workingExcess) / totalExcess)
       : minEach + Math.floor(extra / 2);
-    return {
-      workingHeight,
-      settledHeight: maxCombined - workingHeight,
-      workingMaxAuto: null,
-      settledMaxAuto: null,
-      autoCap,
-    };
+    return { ...empty, workingHeight, settledHeight: maxCombined - workingHeight, autoCap };
   }
-  if (stored.working !== null) {
-    const maxWorking = Math.max(minEach, budget - 2 * minEach);
-    const workingHeight = clamp(stored.working, minEach, maxWorking);
-    return {
-      workingHeight,
-      settledHeight: null,
-      workingMaxAuto: null,
-      settledMaxAuto: Math.min(autoCap, Math.max(minEach, budget - minEach - workingHeight)),
-      autoCap,
-    };
+
+  if (stored.working !== null || stored.settled !== null) {
+    const maxFixed = Math.max(minEach, budget - 2 * minEach);
+    const fixed = clamp(stored.working ?? stored.settled ?? minEach, minEach, maxFixed);
+    const otherMaxAuto = Math.min(autoCap, Math.max(minEach, budget - minEach - fixed));
+    return stored.working !== null
+      ? { ...empty, workingHeight: fixed, settledMaxAuto: otherMaxAuto, autoCap }
+      : { ...empty, settledHeight: fixed, workingMaxAuto: otherMaxAuto, autoCap };
   }
-  if (stored.settled !== null) {
-    const maxSettled = Math.max(minEach, budget - 2 * minEach);
-    const settledHeight = clamp(stored.settled, minEach, maxSettled);
-    return {
-      workingHeight: null,
-      settledHeight,
-      workingMaxAuto: Math.min(autoCap, Math.max(minEach, budget - minEach - settledHeight)),
-      settledMaxAuto: null,
-      autoCap,
-    };
-  }
+
   const sharedAutoCap = Math.min(autoCap, Math.max(minEach, Math.floor((budget - minEach) / 2)));
-  return {
-    workingHeight: null,
-    settledHeight: null,
-    workingMaxAuto: sharedAutoCap,
-    settledMaxAuto: sharedAutoCap,
-    autoCap,
-  };
+  return { ...empty, workingMaxAuto: sharedAutoCap, settledMaxAuto: sharedAutoCap, autoCap };
 }
 
 function computeDragResize(snapshot: DragSnapshot, deltaY: number): StoredSectionHeights {
@@ -227,12 +195,12 @@ function SectionResizeHandle({ label, colors, onStart, onMove, onEnd, onReset, o
   colors: Colors;
   onStart: () => void;
   onMove: (deltaY: number) => void;
-  onEnd: (didDrag: boolean) => void;
+  onEnd: () => void;
   onReset: () => void;
   onStep: (deltaY: number) => void;
 }) {
   const handleRef = React.useRef<View>(null);
-  const [visualState, setVisualState] = React.useState({ hovered: false, dragging: false, focused: false });
+  const [visualState, setVisualState] = React.useState<ResizeHandleVisualState>("idle");
   const callbacksRef = React.useRef({ onStart, onMove, onEnd, onReset, onStep });
   callbacksRef.current = { onStart, onMove, onEnd, onReset, onStep };
 
@@ -240,17 +208,18 @@ function SectionResizeHandle({ label, colors, onStart, onMove, onEnd, onReset, o
     label,
     onStart: () => callbacksRef.current.onStart(),
     onMove: deltaY => callbacksRef.current.onMove(deltaY),
-    onEnd: didDrag => callbacksRef.current.onEnd(didDrag),
+    onEnd: () => callbacksRef.current.onEnd(),
     onReset: () => callbacksRef.current.onReset(),
     onStep: deltaY => callbacksRef.current.onStep(deltaY),
     onStateChange: setVisualState,
   }), [label]);
 
-  const active = visualState.dragging;
-  const highlighted = active || visualState.hovered || visualState.focused;
   return <View style={s.resizeAnchor}>
     <View ref={handleRef} style={s.resizeHitArea}>
-      <View style={[s.resizeLine, highlighted && { backgroundColor: colors.accent, opacity: active ? 1 : 0.6 }]} />
+      <View style={[
+        s.resizeLine,
+        visualState !== "idle" && { backgroundColor: colors.accent, opacity: visualState === "dragging" ? 1 : 0.6 },
+      ]} />
     </View>
   </View>;
 }
@@ -534,13 +503,8 @@ function Inbox(view: Props) {
   const [sectionHeights, setSectionHeights] = React.useState<StoredSectionHeights>(loadSectionHeights);
   const [sectionsHeight, setSectionsHeight] = React.useState(0);
   const [errorHeight, setErrorHeight] = React.useState(0);
-  const storedHeightsRef = React.useRef(sectionHeights);
-  storedHeightsRef.current = sectionHeights;
-  const inboxHeightRef = React.useRef(0);
-  const workingHeightRef = React.useRef(0);
-  const settledHeightRef = React.useRef(0);
-  const dragSnapshotRef = React.useRef<DragSnapshot | null>(null);
-  const dragDirtyRef = React.useRef(false);
+  const measuredHeightsRef = React.useRef({ inbox: 0, working: 0, settled: 0 });
+  const dragRef = React.useRef<{ snapshot: DragSnapshot; latest: StoredSectionHeights | null } | null>(null);
   const [error, setError] = React.useState("");
   const [pending, setPending] = React.useState<ReadonlyMap<string, boolean>>(new Map());
   const locks = React.useRef(new Set<string>());
@@ -655,25 +619,22 @@ function Inbox(view: Props) {
     : { workingHeight: null, settledHeight: null, workingMaxAuto: null, settledMaxAuto: null, autoCap: null };
 
   React.useEffect(() => {
-    const snapshot = dragSnapshotRef.current;
-    if (!snapshot) return;
-    if (snapshot.workingShown === workingShown && snapshot.settledOpen === settledOpen) return;
-    dragSnapshotRef.current = null;
-    if (dragDirtyRef.current) {
-      dragDirtyRef.current = false;
-      saveSectionHeights(storedHeightsRef.current);
-    }
+    const drag = dragRef.current;
+    if (!drag) return;
+    if (drag.snapshot.workingShown === workingShown && drag.snapshot.settledOpen === settledOpen) return;
+    dragRef.current = null;
+    if (drag.latest) saveSectionHeights(drag.latest);
   }, [workingShown, settledOpen]);
 
   const captureDragSnapshot = (target: ResizableSection): DragSnapshot | null => {
-    const startInbox = inboxHeightRef.current;
-    const startWorking = workingShown ? workingHeightRef.current : 0;
-    const startSettled = settledOpen ? settledHeightRef.current : 0;
+    const { inbox: startInbox, working, settled } = measuredHeightsRef.current;
+    const startWorking = workingShown ? working : 0;
+    const startSettled = settledOpen ? settled : 0;
     const openCount = 1 + (workingShown ? 1 : 0) + (settledOpen ? 1 : 0);
     const total = startInbox + startWorking + startSettled;
     if (total <= 0) return null;
     const settledCappedBelowAuto = settledOpen
-      && storedHeightsRef.current.settled === null
+      && sectionHeights.settled === null
       && resolvedHeights.settledMaxAuto !== null
       && resolvedHeights.autoCap !== null
       && resolvedHeights.settledMaxAuto < resolvedHeights.autoCap
@@ -686,58 +647,59 @@ function Inbox(view: Props) {
       startWorking,
       startSettled,
       settledCappedBelowAuto,
-      initialStored: storedHeightsRef.current,
+      initialStored: sectionHeights,
       minEach: Math.min(MIN_SECTION_HEIGHT, Math.floor(total / openCount)),
     };
   };
 
   const beginResize = (target: ResizableSection) => {
-    dragDirtyRef.current = false;
-    dragSnapshotRef.current = captureDragSnapshot(target);
+    const snapshot = captureDragSnapshot(target);
+    dragRef.current = snapshot ? { snapshot, latest: null } : null;
   };
 
   const updateResize = (deltaY: number) => {
-    const snapshot = dragSnapshotRef.current;
-    if (!snapshot) return;
-    const next = computeDragResize(snapshot, deltaY);
-    dragDirtyRef.current = true;
-    storedHeightsRef.current = next;
+    const drag = dragRef.current;
+    if (!drag) return;
+    const next = computeDragResize(drag.snapshot, deltaY);
+    drag.latest = next;
     setSectionHeights(next);
   };
 
-  const finishResize = (didDrag: boolean) => {
-    const shouldSave = didDrag && dragDirtyRef.current;
-    dragSnapshotRef.current = null;
-    dragDirtyRef.current = false;
-    if (shouldSave) saveSectionHeights(storedHeightsRef.current);
+  const finishResize = () => {
+    const drag = dragRef.current;
+    dragRef.current = null;
+    if (drag?.latest) saveSectionHeights(drag.latest);
+  };
+
+  const commitHeights = (next: StoredSectionHeights) => {
+    setSectionHeights(next);
+    saveSectionHeights(next);
   };
 
   const resetSection = (target: ResizableSection) => {
-    const next: StoredSectionHeights = { ...storedHeightsRef.current, [target]: null };
-    storedHeightsRef.current = next;
-    setSectionHeights(next);
-    saveSectionHeights(next);
+    commitHeights({ ...sectionHeights, [target]: null });
   };
 
   const stepResize = (target: ResizableSection, deltaY: number) => {
     const snapshot = captureDragSnapshot(target);
-    if (!snapshot) return;
-    const next = computeDragResize(snapshot, deltaY);
-    storedHeightsRef.current = next;
-    setSectionHeights(next);
-    saveSectionHeights(next);
+    if (snapshot) commitHeights(computeDragResize(snapshot, deltaY));
   };
 
-  const workingDrawerStyle = resolvedHeights.workingHeight !== null
-    ? [s.drawerFixed, { height: resolvedHeights.workingHeight }]
-    : resolvedHeights.workingMaxAuto !== null
-      ? [s.drawerAuto, { maxHeight: resolvedHeights.workingMaxAuto }]
+  const drawerStyle = (height: number | null, maxAuto: number | null) =>
+    height !== null ? [s.drawerFixed, { height }]
+      : maxAuto !== null ? [s.drawerAuto, { maxHeight: maxAuto }]
       : s.drawer;
-  const settledDrawerStyle = resolvedHeights.settledHeight !== null
-    ? [s.drawerFixed, { height: resolvedHeights.settledHeight }]
-    : resolvedHeights.settledMaxAuto !== null
-      ? [s.drawerAuto, { maxHeight: resolvedHeights.settledMaxAuto }]
-      : s.drawer;
+  const renderHandle = (target: ResizableSection, label: string) => (
+    <SectionResizeHandle
+      label={label}
+      colors={colors}
+      onStart={() => beginResize(target)}
+      onMove={updateResize}
+      onEnd={finishResize}
+      onReset={() => resetSection(target)}
+      onStep={deltaY => stepResize(target, deltaY)}
+    />
+  );
   const settledGroups = shelves.filter(group => group.key.startsWith("settled:"));
   const settledCount = settledGroups.reduce((total, group) => total + group.items.length, 0);
   const chatsByProject = new Map(settledGroups.map(group => [group.key.slice("settled:".length), group.items]));
@@ -814,7 +776,7 @@ function Inbox(view: Props) {
         style={s.inboxScroll}
         contentContainerStyle={s.list}
         keyboardShouldPersistTaps="handled"
-        onLayout={event => { inboxHeightRef.current = event.nativeEvent.layout.height; }}
+        onLayout={event => { measuredHeightsRef.current.inbox = event.nativeEvent.layout.height; }}
       >
         {rows("inbox")}
       </ScrollView>
@@ -822,41 +784,21 @@ function Inbox(view: Props) {
         onLayout={event => setErrorHeight(event.nativeEvent.layout.height)}
         style={[s.message, { color: colors.statusDanger }]}>{error}</Text>}
       {workingCount > 0 && <>
-        {resizable && workingOpen && (
-          <SectionResizeHandle
-            label="Resize Working section"
-            colors={colors}
-            onStart={() => beginResize("working")}
-            onMove={updateResize}
-            onEnd={finishResize}
-            onReset={() => resetSection("working")}
-            onStep={deltaY => stepResize("working", deltaY)}
-          />
-        )}
+        {resizable && workingOpen && renderHandle("working", "Resize Working section")}
         <ShelfButton label="Working" count={workingCount} open={workingOpen} toggle={() => setWorkingOpen(open => !open)} view={view} />
         {workingOpen && <ScrollView
-          style={workingDrawerStyle}
+          style={drawerStyle(resolvedHeights.workingHeight, resolvedHeights.workingMaxAuto)}
           contentContainerStyle={s.list}
-          onLayout={event => { workingHeightRef.current = event.nativeEvent.layout.height; }}
+          onLayout={event => { measuredHeightsRef.current.working = event.nativeEvent.layout.height; }}
         >{rows("working")}</ScrollView>}
       </>}
-      {resizable && settledOpen && (
-        <SectionResizeHandle
-          label="Resize Settled section"
-          colors={colors}
-          onStart={() => beginResize("settled")}
-          onMove={updateResize}
-          onEnd={finishResize}
-          onReset={() => resetSection("settled")}
-          onStep={deltaY => stepResize("settled", deltaY)}
-        />
-      )}
+      {resizable && settledOpen && renderHandle("settled", "Resize Settled section")}
       <ShelfButton label="Settled" count={settledCount} open={settledOpen} toggle={() => setSettledOpen(open => !open)} view={view} />
       {settledOpen && <ScrollView
-        style={settledDrawerStyle}
+        style={drawerStyle(resolvedHeights.settledHeight, resolvedHeights.settledMaxAuto)}
         contentContainerStyle={s.list}
         keyboardShouldPersistTaps="handled"
-        onLayout={event => { settledHeightRef.current = event.nativeEvent.layout.height; }}
+        onLayout={event => { measuredHeightsRef.current.settled = event.nativeEvent.layout.height; }}
       >
         {projects.map(project => <SettledProject key={project.key} project={project}
           chats={chatsByProject.get(project.key) ?? []} colors={colors}
