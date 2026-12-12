@@ -12,7 +12,7 @@ A sidebar for Paseo with project filtering, working chats, and a settled shelf.
 
 Install from this repository with `paseo plugin install git:safouane2de-del/paseo-T3-Sidebar`, then select T3-Sidebar in Settings > Sidebar.
 
-The checkmark settles a chat. Restore it from the Settled section. The project and overall counts reflect settled chats.
+The checkmark settles a chat. Restore it from the Settled section. The Settled list and count follow the project filter.
 
 On desktop, right-click a chat for actions including settling, copying its workspace path, renaming or pinning its workspace, editing workspace labels, and archiving its workspace. Workspace actions affect all chats in that workspace. Left-click opens the chat.
 
