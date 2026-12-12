@@ -304,14 +304,14 @@ function Inbox(view: Props) {
   }, [workspaceGroups]);
   const isSettled = (key: string, stored: unknown) => pending.get(key) ?? (stored === true);
   const shelves = useAgents({
-    where: agent => !agent.background
-      && !agent.parentAgent
-      && !agent.parentAgentId
-      && projectByWorkspace.has(agent.workspace.key)
-      && (!query || (agent.title || "Untitled thread").toLowerCase().includes(query))
-      && (isSettled(agent.ref.key, agent.metadata?.[settledKey]) ||
-        !selectedProject ||
-        projectByWorkspace.get(agent.workspace.key) === selectedProject.key),
+    where: agent => {
+      if (agent.background || agent.parentAgent || agent.parentAgentId) return false;
+      const projectKey = projectByWorkspace.get(agent.workspace.key);
+      if (projectKey === undefined) return false;
+      if (query && !(agent.title || "Untitled thread").toLowerCase().includes(query)) return false;
+      const settled = isSettled(agent.ref.key, agent.metadata?.[settledKey]);
+      return settled || !selectedProject || projectKey === selectedProject.key;
+    },
     orderBy: (left, right) => {
       const pinOrder = Number(pinnedKeys.has(right.workspace.key)) - Number(pinnedKeys.has(left.workspace.key));
       return pinOrder || right.createdAt.localeCompare(left.createdAt);
