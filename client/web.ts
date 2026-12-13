@@ -1,20 +1,37 @@
 /// <reference lib="dom" />
 import { Platform } from "react-native";
 
-export function dockNavigation() {
+/**
+ * Moves Paseo's header navigation rows behind the inbox's menu button. Paseo draws those rows only
+ * while some item is placed in the sidebar header, so `onAvailable` reports whether there is a menu
+ * to show; the button is wired once it renders.
+ */
+export function dockNavigation(onAvailable: (available: boolean) => void) {
   if (Platform.OS !== "web" || typeof document === "undefined") return;
   const searchStyle = document.createElement("style");
   searchStyle.textContent = '[data-testid="thread-inbox-layout"] input:focus { outline: none; }';
   document.head.append(searchStyle);
-  let cleanup = mountNavigation();
-  const observer = new MutationObserver(() => {
-    cleanup = mountNavigation();
-    if (cleanup) observer.disconnect();
-  });
-  if (!cleanup) observer.observe(document.body, { childList: true, subtree: true });
+  let docked: { button: HTMLElement; navigation: HTMLElement; cleanup: () => void } | undefined;
+  const sync = () => {
+    const sidebar = findSidebar();
+    const navigation = sidebar?.querySelector<HTMLElement>('[data-testid="sidebar-nav-scroll"]') ?? undefined;
+    const button = sidebar?.querySelector<HTMLElement>('[data-testid="thread-inbox-navigation"]') ?? undefined;
+    if (docked?.button !== button || docked?.navigation !== navigation) {
+      docked?.cleanup();
+      docked = sidebar && button && navigation
+        ? { button, navigation, cleanup: mountNavigation(sidebar, button, navigation) }
+        : undefined;
+    }
+    onAvailable(navigation !== undefined);
+  };
+  sync();
+  // Compact layouts have no docked sidebar to watch; the caller re-runs this when the layout changes.
+  const sidebar = findSidebar();
+  const observer = new MutationObserver(sync);
+  if (sidebar) observer.observe(sidebar, { childList: true, subtree: true });
   return () => {
     observer.disconnect();
-    cleanup?.();
+    docked?.cleanup();
     searchStyle.remove();
   };
 }
@@ -58,13 +75,9 @@ export function navigateHistory(direction: "back" | "forward") {
   else window.history.forward();
 }
 
-function mountNavigation() {
-  const sidebar = findSidebar();
-  const button = sidebar?.querySelector<HTMLElement>('[data-testid="thread-inbox-navigation"]');
-  const navigation = sidebar?.querySelector<HTMLElement>('[data-testid="sidebar-nav-scroll"]');
-  if (!button || !navigation) return;
-  const separator = sidebar?.querySelector<HTMLElement>('[data-testid="sidebar-nav-separator"]');
-  const footer = sidebar?.querySelector<HTMLElement>('[data-testid="sidebar-footer"]');
+function mountNavigation(sidebar: HTMLElement, button: HTMLElement, navigation: HTMLElement) {
+  const separator = sidebar.querySelector<HTMLElement>('[data-testid="sidebar-nav-separator"]');
+  const footer = sidebar.querySelector<HTMLElement>('[data-testid="sidebar-footer"]');
   const previousFooterBorder = footer?.style.borderTopWidth;
   if (footer) footer.style.borderTopWidth = "0px";
   const previousNav = navigation.style.cssText;
@@ -78,13 +91,12 @@ function mountNavigation() {
   if (separator) separator.style.display = "none";
 
   function setOpen(open: boolean) {
-    if (!navigation || !button) return;
     button.setAttribute("aria-expanded", String(open));
     navigation.style.cssText = previousNav;
     navigation.style.display = open ? "flex" : "none";
     if (!open) return;
     const bounds = button.getBoundingClientRect();
-    const panel = sidebar?.querySelector('[data-testid="thread-inbox-layout"]')?.getBoundingClientRect();
+    const panel = sidebar.querySelector('[data-testid="thread-inbox-layout"]')?.getBoundingClientRect();
     if (!panel) return;
     const background = getComputedStyle(navigation.parentElement ?? navigation).backgroundColor;
     Object.assign(navigation.style, {

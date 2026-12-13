@@ -663,7 +663,8 @@ function BracketGroup({ color, children }: { color: string; children: React.Reac
 
 function Inbox(view: Props) {
   const { colors } = view.theme;
-  React.useEffect(dockNavigation, []);
+  const [navigationAvailable, setNavigationAvailable] = React.useState(false);
+  React.useEffect(() => dockNavigation(setNavigationAvailable), [view.layout.compact]);
   const paseo = usePaseo();
   const [scope, setScope] = React.useState<{ key: string; name: string } | null>(null);
   const [search, setSearch] = React.useState("");
@@ -905,8 +906,10 @@ function Inbox(view: Props) {
         <Icon name="Folder" size={16} color={selectedProject ? colors.accent : colors.foregroundMuted} />
       </Pressable>
       {Platform.OS === "web" && <>
-        <Pressable accessibilityRole="button" accessibilityLabel="Sidebar navigation" testID="thread-inbox-navigation"
-          onPress={closePicker} style={s.iconButton}><Icon name="Menu" size={16} color="#fff" /></Pressable>
+        {navigationAvailable && <Pressable accessibilityRole="button" accessibilityLabel="Sidebar navigation"
+          testID="thread-inbox-navigation" onPress={closePicker} style={s.iconButton}>
+          <Icon name="Menu" size={16} color="#fff" />
+        </Pressable>}
         <Pressable accessibilityRole="button" accessibilityLabel="New chat" style={s.iconButton}
           onPress={() => {
             closePicker();
