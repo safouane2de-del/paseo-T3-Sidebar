@@ -22,7 +22,11 @@ function relativeLuminance(red: number, green: number, blue: number) {
   return 0.2126 * channel(red) + 0.7152 * channel(green) + 0.0722 * channel(blue);
 }
 
-export function projectBadgeColors(name: string): { background: string; foreground: string } {
+/**
+ * A project's badge colors, derived from its name. `rail` and `wash` are the same hue faded, for the
+ * bracket that groups a project's chats and the tint behind them.
+ */
+export function projectBadgeColors(name: string): { background: string; foreground: string; rail: string; wash: string } {
   let hash = 5381;
   for (let index = 0; index < name.length; index++) {
     hash = (hash * 33 + name.charCodeAt(index)) >>> 0;
@@ -35,5 +39,6 @@ export function projectBadgeColors(name: string): { background: string; foregrou
   const foreground = contrastWhite >= minContrast ? "#ffffff"
     : contrastBlack >= minContrast ? "#000000"
     : contrastWhite >= contrastBlack ? "#ffffff" : "#000000";
-  return { background: `hsl(${hue}, ${Math.round(saturation * 100)}%, ${Math.round(lightness * 100)}%)`, foreground };
+  const hsl = `${hue}, ${Math.round(saturation * 100)}%, ${Math.round(lightness * 100)}%`;
+  return { background: `hsl(${hsl})`, foreground, rail: `hsla(${hsl}, 0.75)`, wash: `hsla(${hsl}, 0.05)` };
 }

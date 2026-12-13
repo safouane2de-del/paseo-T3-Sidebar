@@ -441,6 +441,9 @@ function ThreadMenu({ reference, workspace, item, title, settled, snoozed, pendi
   </Modal>;
 }
 
+/** True inside a project bracket, whose header already names the project, so cards leave it out. */
+const InProjectGroup = React.createContext(false);
+
 function ThreadCard({ reference, workspace, shelf, pending, change, revive, notify, view, title, provider, activity,
   failed, done, attention, snoozedUntil, backgroundCount, subagents }: {
   reference: AgentRef; workspace: WorkspaceRef; shelf: Shelf; pending: boolean; change: Change; revive: Revive;
@@ -451,6 +454,7 @@ function ThreadCard({ reference, workspace, shelf, pending, change, revive, noti
 }) {
   const item = useWorkspace(workspace);
   const hosts = useHosts();
+  const grouped = React.useContext(InProjectGroup);
   const [hover, setHover] = React.useState(false);
   React.useEffect(() => {
     const listener = (key: string | null) => setHover(key === reference.key);
@@ -495,6 +499,8 @@ function ThreadCard({ reference, workspace, shelf, pending, change, revive, noti
   const snoozed = shelf === "snoozed";
   const compactRow = settled || snoozed;
   const card = !compactRow && (working || done);
+  // In a project group the title takes the project line's place, so the card is one line shorter.
+  const titleFirst = grouped && !compactRow;
   const brand = providerBrand(provider);
   const age = formatAge(activity);
   const status = settled ? "Settled" : snoozed ? "Snoozed" : failed ? "Failed" : working ? "Working" : done ? "Done" : attention ? "Needs attention" : age;
@@ -505,19 +511,23 @@ function ThreadCard({ reference, workspace, shelf, pending, change, revive, noti
   const action = snoozed ? "Wake" : settled ? "Restore" : "Settle";
   return <>
   {compactRow && <DraftReviver reference={reference} revive={revive} />}
-  <View ref={cardRef} style={[s.card, { backgroundColor: selected || hover ? colors.surface2 : colors.surface0 }]}>
+  <View ref={cardRef} style={[s.card, grouped && s.groupedCard, {
+    backgroundColor: selected || hover ? colors.surface2 : grouped ? "transparent" : colors.surface0,
+  }]}>
     <Pressable accessibilityRole="button" accessibilityLabel={[title, project, provider, status].join(", ")}
       accessibilityState={{ selected }} onPress={() => view.navigation.openAgent(reference)}
       onLongPress={() => { if (Platform.OS !== "web") setMenuOpen(true); }}
-      style={{ paddingHorizontal: 10, paddingVertical: compactRow ? 5 : 8 }}>
+      style={{ paddingHorizontal: 10, paddingLeft: grouped ? 7 : 10, paddingVertical: compactRow ? 5 : 8 }}>
       <View style={s.line}>
-        <View style={[s.initials, { backgroundColor: badge.background }]}>
+        {!grouped && <View style={[s.initials, { backgroundColor: badge.background }]}>
           <Text style={{ fontSize: 9, fontWeight: "700", color: badge.foreground }}>
             {project.slice(0, 2).toUpperCase()}
           </Text>
-        </View>
+        </View>}
         {item.pinnedAt && <Icon icon={pinFilled} size={11} color={colors.foregroundMuted} />}
-        {compactRow ? <View style={s.grow}>
+        {titleFirst ? <Text numberOfLines={1} style={[s.title, s.grow,
+          { color: colors.foreground, fontWeight: selected || done ? "600" : "400" }]}>{title}</Text>
+        : compactRow ? <View style={s.grow}>
           <Text numberOfLines={1} style={{ fontSize: 13, fontWeight: selected ? "600" : "400", color: colors.foreground }}>{title}</Text>
           <Text numberOfLines={1} style={[s.small, { color: colors.foregroundMuted }]}>{project}</Text>
         </View> : <Text numberOfLines={1} style={[s.small, s.grow, { color: colors.foregroundMuted }]}>{project}</Text>}
@@ -528,7 +538,8 @@ function ThreadCard({ reference, workspace, shelf, pending, change, revive, noti
         </View>
       </View>
       {!compactRow && <>
-        <Text numberOfLines={1} style={[s.title, { color: colors.foreground, fontWeight: selected || done ? "600" : "400" }]}>{title}</Text>
+        {!titleFirst && <Text numberOfLines={1} style={[s.title,
+          { color: colors.foreground, fontWeight: selected || done ? "600" : "400" }]}>{title}</Text>}
         <View style={[s.line, { minHeight: 16 }]}>
           {card && <Icon name="Server" size={13} color={colors.foregroundMuted} />}
           <Text numberOfLines={1} style={[s.small, s.grow, { color: colors.foregroundMuted }]}>
@@ -646,16 +657,25 @@ function ProjectGroupBracket({ project, colors, children }: {
   project: ProjectRef; colors: Colors; children: React.ReactNode;
 }) {
   const item = useProject(project);
-  return <BracketGroup color={item ? projectBadgeColors(item.displayName).background : colors.border}>
-    {children}
+  if (!item) return <BracketGroup color={colors.border}>{children}</BracketGroup>;
+  const badge = projectBadgeColors(item.displayName);
+  return <BracketGroup color={badge.rail} wash={badge.wash}>
+    <View style={s.groupHeader}>
+      <View style={[s.initials, { backgroundColor: badge.background }]}>
+        <Text style={{ fontSize: 9, fontWeight: "700", color: badge.foreground }}>
+          {item.displayName.slice(0, 2).toUpperCase()}
+        </Text>
+      </View>
+      <Text numberOfLines={1} style={[s.small, s.grow, { color: colors.foregroundMuted }]}>{item.displayName}</Text>
+    </View>
+    <InProjectGroup.Provider value={true}>{children}</InProjectGroup.Provider>
   </BracketGroup>;
 }
 
-function BracketGroup({ color, children }: { color: string; children: React.ReactNode }) {
-  return <View style={s.group}>
-    <View style={[s.bracketRail, { backgroundColor: color }]} />
-    <View style={[s.bracketStub, s.bracketTop, { backgroundColor: color }]} />
-    <View style={[s.bracketStub, s.bracketBottom, { backgroundColor: color }]} />
+/** One bordered view draws the whole "[" so its corners stay joined. */
+function BracketGroup({ color, wash, children }: { color: string; wash?: string; children: React.ReactNode }) {
+  return <View style={[s.group, wash != null && { backgroundColor: wash }]}>
+    <View pointerEvents="none" style={[s.bracket, { borderColor: color }]} />
     {children}
   </View>;
 }
@@ -942,6 +962,9 @@ function Inbox(view: Props) {
   </View>;
 }
 
+/** Corner radius of a project group; its bracket and padding follow it. */
+const groupRadius = 8;
+
 const s = StyleSheet.create({
   panel: { flex: 1, minHeight: 0 },
   menuBackdrop: { flex: 1, justifyContent: "center", padding: 8 },
@@ -980,11 +1003,17 @@ const s = StyleSheet.create({
   label: { fontSize: 12, fontWeight: "500" },
   drawer: { flexGrow: 0, maxHeight: "40%" },
   message: { padding: 8, fontSize: 12 },
-  group: { paddingLeft: 10 },
-  bracketRail: { position: "absolute", left: 1, top: 0, bottom: 0, width: 2, borderRadius: 1 },
-  bracketStub: { position: "absolute", left: 1, width: 9, height: 2, borderRadius: 1 },
-  bracketTop: { top: 0 },
-  bracketBottom: { bottom: 0 },
+  // Grouped text starts 17px in (ungrouped cards: 14): group margin 2 + padding 8 + card padding 7.
+  group: { paddingLeft: groupRadius, marginHorizontal: 2, marginVertical: 2, borderRadius: groupRadius },
+  groupHeader: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 24, paddingLeft: 7, paddingRight: 10, paddingTop: 4 },
+  // Concentric with the group corner: the card sits 1px (its vertical margin) inside it.
+  groupedCard: { marginHorizontal: 0, borderRadius: groupRadius - 1 },
+  // Traces the group's own left edge, so its curves are the tint's curves; the arms end where cards start.
+  bracket: {
+    position: "absolute", left: 0, top: 0, bottom: 0, width: groupRadius,
+    borderLeftWidth: 1.5, borderTopWidth: 1.5, borderBottomWidth: 1.5, borderRightWidth: 0,
+    borderTopLeftRadius: groupRadius, borderBottomLeftRadius: groupRadius,
+  },
 });
 
 export default function contribute(client: PluginClientContext) {
