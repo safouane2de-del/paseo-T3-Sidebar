@@ -49,23 +49,11 @@ export function openAddProject() {
   return clickSidebarAction("sidebar-add-project");
 }
 
-export function openNewChat() {
-  return clickSidebarAction("sidebar-global-new-workspace");
-}
-
 function clickSidebarAction(testId: string) {
   if (Platform.OS !== "web") return false;
   const trigger = findSidebar()?.querySelector<HTMLElement>(`[data-testid="${testId}"]`);
   if (!trigger) return false;
   trigger.click();
-  return true;
-}
-
-export function closeSidebar() {
-  if (Platform.OS !== "web") return false;
-  const button = document.querySelector<HTMLElement>('[data-testid="menu-button"]');
-  if (!button) return false;
-  button.click();
   return true;
 }
 

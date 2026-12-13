@@ -7,11 +7,10 @@ import {
 import type { PluginAgentSnapshot, PluginWorkspaceSnapshot } from "@getpaseo/plugin";
 import { FlatList, Icon, copyText } from "@getpaseo/plugin/client/ui";
 import {
-  closeSidebar, dockNavigation, elementTop, navigateHistory, onCardPointer, openAddProject, openNewChat, viewportSize,
+  dockNavigation, elementTop, navigateHistory, onCardPointer, openAddProject, viewportSize,
 } from "./client/web";
 import { projectBadgeColors } from "./client/project-color";
 import { pinFilled } from "./client/pin-icon";
-import { paseoLogo } from "./client/paseo-logo";
 import { providerIcons } from "./client/provider-icons";
 
 const settledKey = "thread-inbox.settled";
@@ -783,16 +782,6 @@ function Inbox(view: Props) {
     setProjectSearch("");
   }
 
-  function closeSidebarView() {
-    if (Platform.OS !== "web" || !closeSidebar()) view.dismiss();
-  }
-
-  function openHome() {
-    if (openNewChat()) return;
-    if (selectedProject) view.navigation.openProject(selectedProject);
-    else setError("Enable New workspace in Settings > Sidebar to open the home screen.");
-  }
-
   const change: Change = React.useCallback(async (agent, settled, title) => {
     if (locks.current.has(agent.key)) return;
     locks.current.add(agent.key);
@@ -868,29 +857,13 @@ function Inbox(view: Props) {
   }
 
   return <View testID="thread-inbox-layout" style={[s.panel, { backgroundColor: colors.surface0 }]}>
-    {!view.layout.compact && <View style={s.header}>
-      <Pressable accessibilityRole="button" accessibilityLabel="Close sidebar" style={s.iconButton} onPress={closeSidebarView}>
-        <Icon name="PanelLeftClose" size={16} color={colors.foregroundMuted} />
-      </Pressable>
-      <Pressable accessibilityRole="button" accessibilityLabel="Go to Paseo home" style={s.brand} onPress={openHome}>
-        <Icon icon={paseoLogo} size={21} color={colors.foreground} />
-        <Text style={{fontSize:15, fontWeight:"600", color:colors.foreground}}>Paseo</Text>
-      </Pressable>
-      {Platform.OS === "web" && <>
+    {/* Paseo draws the sidebar toggle, Search and New workspace above this view. History buttons are ours. */}
+    <View style={s.toolbar}>
+      {Platform.OS === "web" && !view.layout.compact && <>
         <Pressable accessibilityRole="button" accessibilityLabel="Go back" style={s.iconButton}
           onPress={() => navigateHistory("back")}><Icon name="ArrowLeft" size={15} color={colors.foregroundMuted} /></Pressable>
         <Pressable accessibilityRole="button" accessibilityLabel="Go forward" style={s.iconButton}
           onPress={() => navigateHistory("forward")}><Icon name="ArrowRight" size={15} color={colors.foregroundMuted} /></Pressable>
-      </>}
-    </View>}
-    <View style={s.toolbar}>
-      {view.layout.compact && <>
-        <Pressable accessibilityRole="button" accessibilityLabel="Close sidebar" style={s.iconButton} onPress={closeSidebarView}>
-          <Icon name="PanelLeftClose" size={16} color={colors.foregroundMuted} />
-        </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel="Go to Paseo home" style={s.iconButton} onPress={openHome}>
-          <Icon icon={paseoLogo} size={21} color={colors.foreground} />
-        </Pressable>
       </>}
       <View style={[s.search, { backgroundColor: colors.surface2 }, searchFocused && { borderColor: colors.accent }]}>
         <Icon name="Search" size={14} color={colors.foregroundMuted} />
@@ -905,19 +878,10 @@ function Inbox(view: Props) {
         accessibilityState={{ expanded: picker }} onPress={() => picker ? closePicker() : setPicker(true)} style={s.iconButton}>
         <Icon name="Folder" size={16} color={selectedProject ? colors.accent : colors.foregroundMuted} />
       </Pressable>
-      {Platform.OS === "web" && <>
-        {navigationAvailable && <Pressable accessibilityRole="button" accessibilityLabel="Sidebar navigation"
-          testID="thread-inbox-navigation" onPress={closePicker} style={s.iconButton}>
-          <Icon name="Menu" size={16} color="#fff" />
-        </Pressable>}
-        <Pressable accessibilityRole="button" accessibilityLabel="New chat" style={s.iconButton}
-          onPress={() => {
-            closePicker();
-            if (openNewChat()) return;
-            if (selectedProject) view.navigation.openProject(selectedProject);
-            else setError("Enable New workspace in Settings > Sidebar to start a new chat here.");
-          }}><Icon name="SquarePen" size={16} color={colors.foreground} /></Pressable>
-      </>}
+      {Platform.OS === "web" && navigationAvailable && <Pressable accessibilityRole="button"
+        accessibilityLabel="Sidebar navigation" testID="thread-inbox-navigation" onPress={closePicker} style={s.iconButton}>
+        <Icon name="Menu" size={16} color="#fff" />
+      </Pressable>}
     </View>
     {picker && <View style={[s.projectPicker, { backgroundColor: colors.surface0, borderColor: colors.border }]}>
       <View style={[s.projectSearch, { borderColor: colors.accent }]}>
@@ -988,8 +952,6 @@ const s = StyleSheet.create({
   menuDivider: { height: StyleSheet.hairlineWidth, marginVertical: 5, marginHorizontal: 10 },
   menuPrimary: { minHeight: 34, marginHorizontal: 6, borderRadius: 6, alignItems: "center", justifyContent: "center" },
   grow: { flex: 1, minWidth: 0 },
-  header: { flexDirection:"row", alignItems:"center", paddingHorizontal:8, minHeight:40 },
-  brand: { flex:1, flexDirection:"row", alignItems:"center", gap:7, paddingLeft:4 },
   toolbar: { flexDirection: "row", alignItems: "center", paddingHorizontal: 8, minHeight: 38 },
   search: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 7, paddingLeft: 6,
     borderRadius: 7, borderWidth: 1, borderColor: "transparent" },
