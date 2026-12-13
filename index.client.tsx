@@ -151,7 +151,7 @@ function WorkingTime({ since }: { since: string | null }) {
   const duration = seconds < 60 ? seconds + "s" : Math.floor(seconds / 60) + "m " + seconds % 60 + "s";
   return <View style={s.status}>
     <ActivityIndicator size={13} color="#469fff" />
-    <Text style={[s.statusLabel, { color: "#469fff", fontVariant: ["tabular-nums"] }]}>Working {duration}</Text>
+    <Text style={[s.statusLabel, { color: "#469fff", fontVariant: ["tabular-nums"] }]}>{duration}</Text>
   </View>;
 }
 
