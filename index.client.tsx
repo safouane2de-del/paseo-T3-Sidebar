@@ -517,7 +517,8 @@ function ThreadCard({ reference, workspace, shelf, pending, change, revive, noti
   const snoozeLabel = snoozedUntil == null ? "" : formatRemaining(snoozedUntil);
   const project = item.projectDisplayName;
   const badge = projectBadgeColors(project);
-  const host = hosts.find(entry => entry.serverId === reference.hostId)?.label ?? item.name;
+  const hostLabel = hosts.find(entry => entry.serverId === reference.hostId)?.label;
+  const host = hostLabel ?? item.name;
   const action = snoozed ? "Wake" : settled ? "Restore" : "Settle";
   const actionIcon = snoozed ? "AlarmClock" : settled ? "Undo2" : "Check";
   const runAction = async () => {
@@ -571,10 +572,14 @@ function ThreadCard({ reference, workspace, shelf, pending, change, revive, noti
         {!titleFirst && <Text numberOfLines={1} style={[t.title,
           { color: colors.foreground, fontWeight: selected || done ? "600" : "400" }]}>{title}</Text>}
         <View style={[s.line, { minHeight: 16 }]}>
-          {card && <Icon name="Server" size={icon(13)} color={colors.foregroundMuted} />}
-          <Text numberOfLines={1} style={[t.small, s.grow, { color: colors.foregroundMuted }]}>
-            {card ? host : item.branch ? "\u2442  " + item.branch : item.name}
+          {/* The host always leads the line; inbox rows follow it with the branch or workspace. */}
+          <Icon name="Server" size={icon(13)} color={colors.foregroundMuted} />
+          <Text numberOfLines={1} style={[t.small, card || !hostLabel ? s.grow : s.shrink, { color: colors.foregroundMuted }]}>
+            {card || !hostLabel ? host : hostLabel}
           </Text>
+          {!card && hostLabel && <Text numberOfLines={1} style={[t.small, s.grow, { color: colors.foregroundMuted }]}>
+            {item.branch ? "\u2442  " + item.branch : item.name}
+          </Text>}
           {subagents.length > 0 && <FoldChip icon="Bot" count={subagents.length} chevron
             label={subagents.length + " subagents"} open={subagentsOpen}
             toggle={() => setSubagentsOpen(open => !open)} colors={colors} tint={badge} />}
@@ -1004,6 +1009,7 @@ const s = StyleSheet.create({
   menuDivider: { height: StyleSheet.hairlineWidth, marginVertical: 5, marginHorizontal: 10 },
   menuPrimary: { minHeight: 34, marginHorizontal: 6, borderRadius: 6, alignItems: "center", justifyContent: "center" },
   grow: { flex: 1, minWidth: 0 },
+  shrink: { flexShrink: 1, minWidth: 0, maxWidth: "45%" },
   toolbar: { flexDirection: "row", alignItems: "center", paddingHorizontal: 8, minHeight: 38 },
   search: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 7, paddingLeft: 6,
     borderRadius: 7, borderWidth: 1, borderColor: "transparent" },
