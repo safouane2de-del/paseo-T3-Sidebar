@@ -12,6 +12,8 @@ import {
 import { projectBadgeColors } from "./client/project-color";
 import { pinFilled } from "./client/pin-icon";
 import { providerIcons } from "./client/provider-icons";
+import { SwipeRow } from "./client/swipe-row";
+import { TypeScaleContext, typeScaleFor, useTypeScale } from "./client/typography";
 
 const settledKey = "thread-inbox.settled";
 /** No longer written; still cleared on restore so older settles do not leave it behind. */
@@ -101,14 +103,15 @@ function StatusIndicator({ failed, working, done, attention, age, workingSince, 
   failed: boolean; working: boolean; done: boolean; attention: boolean; age: string;
   workingSince: string | null; colors: Colors;
 }) {
-  if (failed) return <Icon name="CircleX" size={14} color={colors.statusDanger} />;
+  const { t, icon } = useTypeScale();
+  if (failed) return <Icon name="CircleX" size={icon(14)} color={colors.statusDanger} />;
   if (working) return <WorkingTime since={workingSince} />;
   if (done) return <View style={s.status}>
-    <Icon name="CircleCheck" size={14} color={colors.statusSuccess} />
-    <Text style={[s.statusLabel, { color: colors.statusSuccess }]}>Done</Text>
+    <Icon name="CircleCheck" size={icon(14)} color={colors.statusSuccess} />
+    <Text style={[t.statusLabel, { color: colors.statusSuccess }]}>Done</Text>
   </View>;
-  if (attention) return <Icon name="CircleDot" size={12} color={colors.accent} />;
-  return <Text style={[s.small, { color: colors.foregroundMuted }]}>{age}</Text>;
+  if (attention) return <Icon name="CircleDot" size={icon(12)} color={colors.accent} />;
+  return <Text style={[t.small, { color: colors.foregroundMuted }]}>{age}</Text>;
 }
 
 const hoveredThread = { key: null as string | null, listeners: new Set<(key: string | null) => void>() };
@@ -144,14 +147,15 @@ function useNow(period: number | null) {
 }
 
 function WorkingTime({ since }: { since: string | null }) {
+  const { t, icon } = useTypeScale();
   const [mounted] = React.useState(Date.now);
   const now = useNow(1000);
   const start = Date.parse(since ?? "");
   const seconds = Math.max(0, Math.floor((now - (Number.isFinite(start) ? start : mounted)) / 1000));
   const duration = seconds < 60 ? seconds + "s" : Math.floor(seconds / 60) + "m " + seconds % 60 + "s";
   return <View style={s.status}>
-    <ActivityIndicator size={13} color="#469fff" />
-    <Text style={[s.statusLabel, { color: "#469fff", fontVariant: ["tabular-nums"] }]}>{duration}</Text>
+    <ActivityIndicator size={icon(13)} color="#469fff" />
+    <Text style={[t.statusLabel, { color: "#469fff", fontVariant: ["tabular-nums"] }]}>{duration}</Text>
   </View>;
 }
 
@@ -160,16 +164,17 @@ function MenuRow({ label, colors, icon, danger, muted, chevron, disabled, highli
   disabled?: boolean; highlight?: boolean; onPress: (top: number) => void; onHoverIn?: (top: number) => void;
 }) {
   const [hover, setHover] = React.useState(false);
+  const { t } = useTypeScale();
   const rowRef = React.useRef<any>(null);
   const rowTop = () => elementTop(rowRef.current);
   return <View ref={rowRef}>
     <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled}
       onPress={() => onPress(rowTop())}
       onHoverIn={() => { setHover(true); onHoverIn?.(rowTop()); }} onHoverOut={() => setHover(false)}
-      style={[s.menuItem, (hover || highlight === true) && { backgroundColor: colors.surface2 }]}>
+      style={[s.menuItem, t.menuItem, (hover || highlight === true) && { backgroundColor: colors.surface2 }]}>
       {icon ? <Icon name={icon} size={14} color={danger ? colors.statusDanger : colors.foregroundMuted} /> : null}
-      <Text numberOfLines={1} style={{ flex: 1, fontSize: 13,
-        color: danger ? colors.statusDanger : muted ? colors.foregroundMuted : colors.foreground }}>{label}</Text>
+      <Text numberOfLines={1} style={[t.menuText, { flex: 1,
+        color: danger ? colors.statusDanger : muted ? colors.foregroundMuted : colors.foreground }]}>{label}</Text>
       {chevron ? <Icon name="ChevronRight" size={14} color={colors.foregroundMuted} /> : null}
     </Pressable>
   </View>;
@@ -185,13 +190,14 @@ function FoldChip({ icon, count, label, open, toggle, colors, tint, chevron = fa
   tint: { background: string; foreground: string }; chevron?: boolean;
 }) {
   const [hover, setHover] = React.useState(false);
+  const { t, icon: iconSize } = useTypeScale();
   const muted = hover ? tint.foreground : colors.foregroundMuted;
   return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ expanded: open }}
     onPress={toggle} onHoverIn={() => setHover(true)} onHoverOut={() => setHover(false)}
     style={[s.chip, { backgroundColor: hover ? tint.background : colors.surface2 }]}>
-    <Icon name={icon} size={10} color={muted} />
-    <Text style={{ fontSize: 10, fontWeight: "600", color: hover ? tint.foreground : colors.foreground }}>{count}</Text>
-    {chevron && <Icon name={open ? "ChevronUp" : "ChevronDown"} size={10} color={muted} />}
+    <Icon name={icon} size={iconSize(10)} color={muted} />
+    <Text style={[t.chipText, { color: hover ? tint.foreground : colors.foreground }]}>{count}</Text>
+    {chevron && <Icon name={open ? "ChevronUp" : "ChevronDown"} size={iconSize(10)} color={muted} />}
   </Pressable>;
 }
 
@@ -210,6 +216,7 @@ function SubagentCell({ reference, workspace, view, title, provider, activity, w
 }) {
   const { colors } = view.theme;
   const item = useWorkspace(workspace);
+  const { t, icon } = useTypeScale();
   const [hover, setHover] = React.useState(false);
   const selected = view.active.agent?.key === reference.key;
   const brand = providerBrand(provider);
@@ -219,10 +226,10 @@ function SubagentCell({ reference, workspace, view, title, provider, activity, w
     accessibilityState={{ selected }} onPress={() => view.navigation.openAgent(reference)}
     onHoverIn={() => setHover(true)} onHoverOut={() => setHover(false)}
     style={[s.subagentRow, { backgroundColor: selected || hover ? colors.surface2 : "transparent" }]}>
-    <Text numberOfLines={1} style={[s.subagentTitle, s.grow,
+    <Text numberOfLines={1} style={[t.subagentTitle, s.grow,
       { color: colors.foreground, fontWeight: selected || done ? "600" : "400" }]}>{title}</Text>
     <View accessibilityRole="image" accessibilityLabel={provider}>
-      <Icon icon={brand ?? "Bot"} size={13} color={colors.foregroundMuted} />
+      <Icon icon={brand ?? "Bot"} size={icon(13)} color={colors.foregroundMuted} />
     </View>
     <StatusIndicator failed={failed} working={working} done={done} attention={attention} age={age}
       workingSince={item?.status === "running" ? item.statusEnteredAt : null} colors={colors} />
@@ -281,6 +288,7 @@ function ThreadMenu({ reference, workspace, item, title, settled, snoozed, pendi
   compact: boolean; colors: Colors; onClose: () => void;
 }) {
   const paseo = usePaseo();
+  const { t } = useTypeScale();
   const [menuError, setMenuError] = React.useState("");
   const [sheet, setSheet] = React.useState<"snooze" | "custom" | "labels" | "rename" | "archive" | null>(null);
   const [sheetTop, setSheetTop] = React.useState(viewportMargin);
@@ -309,7 +317,7 @@ function ThreadMenu({ reference, workspace, item, title, settled, snoozed, pendi
     catch (cause) { setMenuError(errorText(cause)); }
     finally { setMenuBusy(false); }
   };
-  const errorNode = !!menuError && <Text accessibilityRole="alert" style={[s.message, { color: colors.statusDanger }]}>{menuError}</Text>;
+  const errorNode = !!menuError && <Text accessibilityRole="alert" style={[t.message, { color: colors.statusDanger }]}>{menuError}</Text>;
   const mainMenu = <>
     <MenuRow colors={colors} disabled={menuBusy} onHoverIn={flyoutMode ? clearSheet : undefined}
       label={item.pinnedAt ? "Unpin workspace" : "Pin workspace"}
@@ -351,7 +359,7 @@ function ThreadMenu({ reference, workspace, item, title, settled, snoozed, pendi
       onPress={top => openSheet("archive", top)} />
   </>;
   const snoozeSheet = <>
-    <Text style={[s.message, { color: colors.foregroundMuted }]}>Hide this chat until</Text>
+    <Text style={[t.message, { color: colors.foregroundMuted }]}>Hide this chat until</Text>
     {snoozeChoices().map(choice =>
       <MenuRow key={choice.label} colors={colors} disabled={menuBusy} label={choice.label}
         onPress={() => { void applySnooze(choice.until); }} />)}
@@ -363,10 +371,10 @@ function ThreadMenu({ reference, workspace, item, title, settled, snoozed, pendi
     </Pressable>
   </>;
   const customSheet = <>
-    <Text style={[s.message, { color: colors.foregroundMuted }]}>Snooze for</Text>
+    <Text style={[t.message, { color: colors.foregroundMuted }]}>Snooze for</Text>
     <TextInput accessibilityLabel="Custom duration" value={editValue} onChangeText={setEditValue} autoFocus
       placeholder="45m, 2h, 1d" placeholderTextColor={colors.foregroundMuted} autoCorrect={false} autoCapitalize="none"
-      style={[s.menuInput, { color: colors.foreground, borderColor: colors.border }]} />
+      style={[s.menuInput, t.searchInput, { color: colors.foreground, borderColor: colors.border }]} />
     <Pressable accessibilityRole="button" accessibilityLabel="Start snooze" disabled={menuBusy}
       onPress={() => {
         const duration = parseSnoozeDuration(editValue);
@@ -378,7 +386,7 @@ function ThreadMenu({ reference, workspace, item, title, settled, snoozed, pendi
     </Pressable>
   </>;
   const labelsSheet = <>
-    <Text style={[s.message, { color: colors.foregroundMuted }]}>Current workspace labels</Text>
+    <Text style={[t.message, { color: colors.foregroundMuted }]}>Current workspace labels</Text>
     {item.labels.map(label => <MenuRow key={label} colors={colors} disabled={menuBusy} label={"Remove " + label}
       onPress={async () => {
         setMenuBusy(true); setMenuError("");
@@ -387,7 +395,7 @@ function ThreadMenu({ reference, workspace, item, title, settled, snoozed, pendi
         finally { setMenuBusy(false); }
       }} />)}
     <TextInput accessibilityLabel="New label" placeholder="Add label" placeholderTextColor={colors.foregroundMuted}
-      value={editValue} onChangeText={setEditValue} style={[s.menuInput, { color: colors.foreground, borderColor: colors.border }]} />
+      value={editValue} onChangeText={setEditValue} style={[s.menuInput, t.searchInput, { color: colors.foreground, borderColor: colors.border }]} />
     <MenuRow colors={colors} disabled={menuBusy || !editValue.trim()} label="Add label"
       onPress={async () => {
         setMenuBusy(true); setMenuError("");
@@ -397,9 +405,9 @@ function ThreadMenu({ reference, workspace, item, title, settled, snoozed, pendi
       }} />
   </>;
   const renameSheet = <>
-    <Text style={[s.message, { color: colors.foregroundMuted }]}>Workspace name</Text>
+    <Text style={[t.message, { color: colors.foregroundMuted }]}>Workspace name</Text>
     <TextInput accessibilityLabel="Workspace name" value={editValue} onChangeText={setEditValue} autoFocus
-      style={[s.menuInput, { color: colors.foreground, borderColor: colors.border }]} />
+      style={[s.menuInput, t.searchInput, { color: colors.foreground, borderColor: colors.border }]} />
     <MenuRow colors={colors} disabled={menuBusy || !editValue.trim()} label="Save"
       onPress={async () => {
         setMenuBusy(true); setMenuError("");
@@ -409,7 +417,7 @@ function ThreadMenu({ reference, workspace, item, title, settled, snoozed, pendi
       }} />
   </>;
   const archiveSheet = <>
-    <Text style={[s.message, { color: colors.foreground }]}>Archive this workspace and its chats?</Text>
+    <Text style={[t.message, { color: colors.foreground }]}>Archive this workspace and its chats?</Text>
     <MenuRow colors={colors} danger disabled={menuBusy} label="Archive workspace"
       onPress={async () => {
         setMenuBusy(true); setMenuError("");
@@ -425,6 +433,7 @@ function ThreadMenu({ reference, workspace, item, title, settled, snoozed, pendi
       <Pressable accessibilityRole="button" accessibilityLabel="Close chat menu" onPress={closeMenu} style={s.menuDismiss} />
       <View accessibilityViewIsModal
         style={[s.menuPanel, { backgroundColor: colors.surface1, borderColor: colors.border },
+          !flyoutMode && compact && { width: 300, maxWidth: "100%" },
           flyoutMode ? { position: "absolute", left: menuPosition.left, top: menuPosition.top } : { alignSelf: "center" }]}>
         {flyoutMode || !sheet ? mainMenu : sheetNode}
         {(!flyoutMode || !sheet) && errorNode}
@@ -455,6 +464,7 @@ function ThreadCard({ reference, workspace, shelf, pending, change, revive, noti
   const item = useWorkspace(workspace);
   const hosts = useHosts();
   const grouped = React.useContext(InProjectGroup);
+  const { t, icon, compact } = useTypeScale();
   const [hover, setHover] = React.useState(false);
   React.useEffect(() => {
     const listener = (key: string | null) => setHover(key === reference.key);
@@ -509,40 +519,60 @@ function ThreadCard({ reference, workspace, shelf, pending, change, revive, noti
   const badge = projectBadgeColors(project);
   const host = hosts.find(entry => entry.serverId === reference.hostId)?.label ?? item.name;
   const action = snoozed ? "Wake" : settled ? "Restore" : "Settle";
+  const actionIcon = snoozed ? "AlarmClock" : settled ? "Undo2" : "Check";
+  const runAction = async () => {
+    if (!snoozed) {
+      change(reference, !settled, title);
+      return;
+    }
+    setSnoozeBusy(true);
+    try { await paseo.agents.ref(reference).setMetadata({ [snoozedUntilKey]: null }); }
+    catch (cause) {
+      notify("Could not wake " + title + ". " + errorText(cause));
+    }
+    finally { setSnoozeBusy(false); }
+  };
+  // Touch layouts settle, restore or wake a chat with a swipe to the left.
+  const swipe = compact || Platform.OS !== "web";
   return <>
   {compactRow && <DraftReviver reference={reference} revive={revive} />}
+  <SwipeRow enabled={swipe} locked={pending || snoozeBusy} label={action} icon={actionIcon}
+    tint={settled || snoozed ? colors.accent : colors.statusSuccess}
+    tintForeground={settled || snoozed ? colors.accentForeground : "#fff"}
+    idle={colors.surface2} idleForeground={colors.foregroundMuted} onCommit={() => { void runAction(); }}>
   <View ref={cardRef} style={[s.card, grouped && s.groupedCard, {
     backgroundColor: selected || hover ? colors.surface2 : grouped ? "transparent" : colors.surface0,
   }]}>
     <Pressable accessibilityRole="button" accessibilityLabel={[title, project, provider, status].join(", ")}
       accessibilityState={{ selected }} onPress={() => view.navigation.openAgent(reference)}
-      onLongPress={() => { if (Platform.OS !== "web") setMenuOpen(true); }}
-      style={{ paddingHorizontal: 10, paddingLeft: grouped ? 7 : 10, paddingVertical: compactRow ? 5 : 8 }}>
+      onLongPress={() => { if (Platform.OS !== "web" || compact) setMenuOpen(true); }}
+      style={{ paddingHorizontal: compact ? 12 : 10, paddingLeft: grouped ? 7 : compact ? 12 : 10,
+        paddingVertical: compactRow ? (compact ? 8 : 5) : compact ? 10 : 8 }}>
       <View style={s.line}>
-        {!grouped && <View style={[s.initials, { backgroundColor: badge.background }]}>
-          <Text style={{ fontSize: 9, fontWeight: "700", color: badge.foreground }}>
+        {!grouped && <View style={[s.initials, t.initials, { backgroundColor: badge.background }]}>
+          <Text style={[t.initialsText, { color: badge.foreground }]}>
             {project.slice(0, 2).toUpperCase()}
           </Text>
         </View>}
-        {item.pinnedAt && <Icon icon={pinFilled} size={11} color={colors.foregroundMuted} />}
-        {titleFirst ? <Text numberOfLines={1} style={[s.title, s.grow,
+        {item.pinnedAt && <Icon icon={pinFilled} size={icon(11)} color={colors.foregroundMuted} />}
+        {titleFirst ? <Text numberOfLines={1} style={[t.title, s.grow,
           { color: colors.foreground, fontWeight: selected || done ? "600" : "400" }]}>{title}</Text>
         : compactRow ? <View style={s.grow}>
-          <Text numberOfLines={1} style={{ fontSize: 13, fontWeight: selected ? "600" : "400", color: colors.foreground }}>{title}</Text>
-          <Text numberOfLines={1} style={[s.small, { color: colors.foregroundMuted }]}>{project}</Text>
-        </View> : <Text numberOfLines={1} style={[s.small, s.grow, { color: colors.foregroundMuted }]}>{project}</Text>}
+          <Text numberOfLines={1} style={[t.rowTitle, { fontWeight: selected ? "600" : "400", color: colors.foreground }]}>{title}</Text>
+          <Text numberOfLines={1} style={[t.small, { color: colors.foregroundMuted }]}>{project}</Text>
+        </View> : <Text numberOfLines={1} style={[t.small, s.grow, { color: colors.foregroundMuted }]}>{project}</Text>}
         <View style={{ marginRight: hover || Platform.OS !== "web" ? 56 : 0 }}>
-          {compactRow ? <Text style={[s.small, { color: colors.foregroundMuted }]}>{settled ? age : snoozeLabel}</Text> :
+          {compactRow ? <Text style={[t.small, { color: colors.foregroundMuted }]}>{settled ? age : snoozeLabel}</Text> :
             <StatusIndicator failed={failed} working={working} done={done} attention={attention} age={age}
               workingSince={item.status === "running" ? item.statusEnteredAt : null} colors={colors} />}
         </View>
       </View>
       {!compactRow && <>
-        {!titleFirst && <Text numberOfLines={1} style={[s.title,
+        {!titleFirst && <Text numberOfLines={1} style={[t.title,
           { color: colors.foreground, fontWeight: selected || done ? "600" : "400" }]}>{title}</Text>}
         <View style={[s.line, { minHeight: 16 }]}>
-          {card && <Icon name="Server" size={13} color={colors.foregroundMuted} />}
-          <Text numberOfLines={1} style={[s.small, s.grow, { color: colors.foregroundMuted }]}>
+          {card && <Icon name="Server" size={icon(13)} color={colors.foregroundMuted} />}
+          <Text numberOfLines={1} style={[t.small, s.grow, { color: colors.foregroundMuted }]}>
             {card ? host : item.branch ? "\u2442  " + item.branch : item.name}
           </Text>
           {subagents.length > 0 && <FoldChip icon="Bot" count={subagents.length} chevron
@@ -552,7 +582,7 @@ function ThreadCard({ reference, workspace, shelf, pending, change, revive, noti
             label={backgroundCount + " background tasks"} open={subagentsOpen}
             toggle={() => setSubagentsOpen(open => !open)} colors={colors} tint={badge} />}
           <View accessibilityRole="image" accessibilityLabel={provider}>
-            <Icon icon={brand ?? "Bot"} size={15} color={colors.foregroundMuted} />
+            <Icon icon={brand ?? "Bot"} size={icon(15)} color={colors.foregroundMuted} />
           </View>
         </View>
       </>}
@@ -575,35 +605,25 @@ function ThreadCard({ reference, workspace, shelf, pending, change, revive, noti
         <Icon icon={item.pinnedAt ? pinFilled : "Pin"} size={14} color={colors.foregroundMuted} />
       </Pressable>
       <Pressable accessibilityRole="button" accessibilityLabel={action + " " + title}
-        disabled={pending || snoozeBusy} onPress={async () => {
-          if (!snoozed) {
-            change(reference, !settled, title);
-            return;
-          }
-          setSnoozeBusy(true);
-          try { await paseo.agents.ref(reference).setMetadata({ [snoozedUntilKey]: null }); }
-          catch (cause) {
-            notify("Could not wake " + title + ". " + errorText(cause));
-          }
-          finally { setSnoozeBusy(false); }
-        }}
+        disabled={pending || snoozeBusy} onPress={() => { void runAction(); }}
         onHoverIn={() => setActionHover(true)} onHoverOut={() => setActionHover(false)}
         style={[s.action, { opacity: pending || snoozeBusy ? 0.45 : 1 }]}>
-        <Icon name={snoozed ? "AlarmClock" : settled ? "Undo2" : "Check"} size={14}
+        <Icon name={actionIcon} size={14}
           color={!actionHover ? colors.foregroundMuted : snoozed || settled ? colors.foreground : colors.statusSuccess} />
       </Pressable>
     </>}
   </View>
+  </SwipeRow>
     {subagentsOpen && (subagents.length > 0 || backgroundCount > 0) && <View style={s.subagents}>
       {subagents.map(child => <SubagentRow key={child.key} reference={child} view={view} />)}
       {backgroundItems.map(task => <Pressable key={task.id} accessibilityRole="button"
         accessibilityLabel={(task.description ?? task.command ?? task.kind) + ", running"}
         onPress={() => view.navigation.openAgent(reference)} style={s.subagentRow}>
-        <Icon name={task.command ? "Terminal" : "Activity"} size={12} color={colors.foregroundMuted} />
-        <Text numberOfLines={1} style={[s.small, s.grow, { color: colors.foregroundMuted }]}>
+        <Icon name={task.command ? "Terminal" : "Activity"} size={icon(12)} color={colors.foregroundMuted} />
+        <Text numberOfLines={1} style={[t.small, s.grow, { color: colors.foregroundMuted }]}>
           {task.description ?? task.command ?? task.kind}
         </Text>
-        <Text style={[s.small, { color: colors.foregroundMuted }]}>
+        <Text style={[t.small, { color: colors.foregroundMuted }]}>
           {formatAge(task.startedAt)}
         </Text>
       </Pressable>)}
@@ -611,7 +631,7 @@ function ThreadCard({ reference, workspace, shelf, pending, change, revive, noti
         accessibilityLabel={backgroundCount + " background tasks, open thread"}
         onPress={() => view.navigation.openAgent(reference)} style={s.subagentRow}>
         <Icon name="Activity" size={12} color={colors.foregroundMuted} />
-        <Text style={[s.small, s.grow, { color: colors.foregroundMuted }]}>
+        <Text style={[t.small, s.grow, { color: colors.foregroundMuted }]}>
           {backgroundCount} background task{backgroundCount === 1 ? "" : "s"} running
         </Text>
         <Icon name="ChevronRight" size={12} color={colors.foregroundMuted} />
@@ -624,11 +644,12 @@ function ProjectChoice({ project, selected, colors, pick }: {
   project: ProjectRef; selected: boolean; colors: Colors; pick: (name: string) => void;
 }) {
   const item = useProject(project);
+  const { t, icon } = useTypeScale();
   if (!item) return null;
   return <Pressable accessibilityRole="button" accessibilityState={{ selected }}
-    onPress={() => pick(item.displayName)} style={[s.projectRow, selected && { backgroundColor: colors.surface2 }]}>
-    <Icon name={selected ? "FolderCheck" : "Folder"} size={15} color={colors.foregroundMuted} />
-    <Text numberOfLines={1} style={[s.projectLabel, { color: colors.foreground }]}>{item.displayName}</Text>
+    onPress={() => pick(item.displayName)} style={[s.projectRow, t.menuItem, selected && { backgroundColor: colors.surface2 }]}>
+    <Icon name={selected ? "FolderCheck" : "Folder"} size={icon(15)} color={colors.foregroundMuted} />
+    <Text numberOfLines={1} style={[t.projectLabel, { color: colors.foreground }]}>{item.displayName}</Text>
   </Pressable>;
 }
 
@@ -636,12 +657,13 @@ function ShelfButton({ label, count, open, toggle, view }: {
   label: string; count: number; open: boolean; toggle: () => void; view: Props;
 }) {
   const { colors } = view.theme;
+  const { t, icon } = useTypeScale();
   return <Pressable accessibilityRole="button" accessibilityLabel={label + ", " + count}
     accessibilityState={{ expanded: open }} onPress={toggle}
     style={[s.toggle, { minHeight: view.layout.compact ? 44 : 36, borderColor: colors.border, backgroundColor: colors.surface0 }]}>
-    <Text style={[s.label, s.grow, { color: colors.foregroundMuted }]}>{label}</Text>
-    <Text style={[s.label, { color: colors.foregroundMuted }]}>{count}</Text>
-    <Icon name={open ? "ChevronDown" : "ChevronRight"} size={12} color={colors.foregroundMuted} />
+    <Text style={[t.label, s.grow, { color: colors.foregroundMuted }]}>{label}</Text>
+    <Text style={[t.label, { color: colors.foregroundMuted }]}>{count}</Text>
+    <Icon name={open ? "ChevronDown" : "ChevronRight"} size={icon(12)} color={colors.foregroundMuted} />
   </Pressable>;
 }
 
@@ -657,16 +679,17 @@ function ProjectGroupBracket({ project, colors, children }: {
   project: ProjectRef; colors: Colors; children: React.ReactNode;
 }) {
   const item = useProject(project);
+  const { t } = useTypeScale();
   if (!item) return <BracketGroup color={colors.border}>{children}</BracketGroup>;
   const badge = projectBadgeColors(item.displayName);
   return <BracketGroup color={badge.rail} wash={badge.wash}>
     <View style={s.groupHeader}>
-      <View style={[s.initials, { backgroundColor: badge.background }]}>
-        <Text style={{ fontSize: 9, fontWeight: "700", color: badge.foreground }}>
+      <View style={[s.initials, t.initials, { backgroundColor: badge.background }]}>
+        <Text style={[t.initialsText, { color: badge.foreground }]}>
           {item.displayName.slice(0, 2).toUpperCase()}
         </Text>
       </View>
-      <Text numberOfLines={1} style={[s.small, s.grow, { color: colors.foregroundMuted }]}>{item.displayName}</Text>
+      <Text numberOfLines={1} style={[t.small, s.grow, { color: colors.foregroundMuted }]}>{item.displayName}</Text>
     </View>
     <InProjectGroup.Provider value={true}>{children}</InProjectGroup.Provider>
   </BracketGroup>;
@@ -681,7 +704,13 @@ function BracketGroup({ color, wash, children }: { color: string; wash?: string;
 }
 
 function Inbox(view: Props) {
+  const scale = typeScaleFor(view.layout.compact);
+  return <TypeScaleContext.Provider value={scale}><InboxBody {...view} /></TypeScaleContext.Provider>;
+}
+
+function InboxBody(view: Props) {
   const { colors } = view.theme;
+  const { t, icon } = useTypeScale();
   const [navigationAvailable, setNavigationAvailable] = React.useState(false);
   React.useEffect(() => dockNavigation(setNavigationAvailable), [view.layout.compact]);
   const paseo = usePaseo();
@@ -843,7 +872,7 @@ function Inbox(view: Props) {
   const compactSections: CompactEntry[] = [];
   const compactSticky: number[] = [];
   const pushNode = (node: React.ReactElement) => compactSections.push({ key: String(node.key), node });
-  const settledEmpty = <Text style={[s.message, { color: colors.foregroundMuted }]}>
+  const settledEmpty = <Text style={[t.message, { color: colors.foregroundMuted }]}>
     {query ? "No matching settled chats" : "No settled chats yet"}
   </Text>;
   if (view.layout.compact) {
@@ -853,7 +882,7 @@ function Inbox(view: Props) {
           colors={colors} bracket={members.length > 1}>
           {members.map(reference => renderChat(reference, "inbox"))}
         </ThreadGroup>)}
-      {query && shelves.length === 0 ? <Text style={[s.message, { color: colors.foregroundMuted }]}>No matching chats</Text> : null}
+      {query && shelves.length === 0 ? <Text style={[t.message, { color: colors.foregroundMuted }]}>No matching chats</Text> : null}
     </View>);
     if (workingCount > 0) {
       compactSticky.push(compactSections.length);
@@ -878,56 +907,56 @@ function Inbox(view: Props) {
 
   return <View testID="thread-inbox-layout" style={[s.panel, { backgroundColor: colors.surface0 }]}>
     {/* Paseo draws the sidebar toggle, Search and New workspace above this view. History buttons are ours. */}
-    <View style={s.toolbar}>
+    <View style={[s.toolbar, view.layout.compact && { minHeight: 48, gap: 2 }]}>
       {Platform.OS === "web" && !view.layout.compact && <>
-        <Pressable accessibilityRole="button" accessibilityLabel="Go back" style={s.iconButton}
-          onPress={() => navigateHistory("back")}><Icon name="ArrowLeft" size={15} color={colors.foregroundMuted} /></Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel="Go forward" style={s.iconButton}
-          onPress={() => navigateHistory("forward")}><Icon name="ArrowRight" size={15} color={colors.foregroundMuted} /></Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel="Go back" style={[s.iconButton, t.iconButton]}
+          onPress={() => navigateHistory("back")}><Icon name="ArrowLeft" size={icon(15)} color={colors.foregroundMuted} /></Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel="Go forward" style={[s.iconButton, t.iconButton]}
+          onPress={() => navigateHistory("forward")}><Icon name="ArrowRight" size={icon(15)} color={colors.foregroundMuted} /></Pressable>
       </>}
       <View style={[s.search, { backgroundColor: colors.surface2 }, searchFocused && { borderColor: colors.accent }]}>
-        <Icon name="Search" size={14} color={colors.foregroundMuted} />
+        <Icon name="Search" size={icon(14)} color={colors.foregroundMuted} />
         <TextInput accessibilityLabel="Search chats" placeholder="Search" value={search} onChangeText={setSearch}
           onFocus={() => setSearchFocused(true)} onBlur={() => setSearchFocused(false)}
           placeholderTextColor={colors.foregroundMuted} autoCorrect={false} autoCapitalize="none"
-          style={[s.searchInput, { color: colors.foreground }]} />
+          style={[s.searchInput, t.searchInput, { color: colors.foreground }]} />
         {search !== "" && <Pressable accessibilityRole="button" accessibilityLabel="Clear search"
-          onPress={() => setSearch("")} style={s.iconButton}><Icon name="X" size={14} color={colors.foregroundMuted} /></Pressable>}
+          onPress={() => setSearch("")} style={[s.iconButton, t.iconButton]}><Icon name="X" size={icon(14)} color={colors.foregroundMuted} /></Pressable>}
       </View>
       <Pressable accessibilityRole="button" accessibilityLabel={selectedProject && scope ? "Projects, " + scope.name : "Projects"}
-        accessibilityState={{ expanded: picker }} onPress={() => picker ? closePicker() : setPicker(true)} style={s.iconButton}>
-        <Icon name="Folder" size={16} color={selectedProject ? colors.accent : colors.foregroundMuted} />
+        accessibilityState={{ expanded: picker }} onPress={() => picker ? closePicker() : setPicker(true)} style={[s.iconButton, t.iconButton]}>
+        <Icon name="Folder" size={icon(16)} color={selectedProject ? colors.accent : colors.foregroundMuted} />
       </Pressable>
       {Platform.OS === "web" && navigationAvailable && <Pressable accessibilityRole="button"
-        accessibilityLabel="Sidebar navigation" testID="thread-inbox-navigation" onPress={closePicker} style={s.iconButton}>
-        <Icon name="Menu" size={16} color="#fff" />
+        accessibilityLabel="Sidebar navigation" testID="thread-inbox-navigation" onPress={closePicker} style={[s.iconButton, t.iconButton]}>
+        <Icon name="Menu" size={icon(16)} color="#fff" />
       </Pressable>}
     </View>
     {picker && <View style={[s.projectPicker, { backgroundColor: colors.surface0, borderColor: colors.border }]}>
       <View style={[s.projectSearch, { borderColor: colors.accent }]}>
-        <Icon name="Search" size={14} color={colors.foregroundMuted} />
+        <Icon name="Search" size={icon(14)} color={colors.foregroundMuted} />
         <TextInput autoFocus accessibilityLabel="Search projects" placeholder="Search projects..."
           value={projectSearch} onChangeText={setProjectSearch} placeholderTextColor={colors.foregroundMuted}
-          autoCorrect={false} autoCapitalize="none" style={[s.searchInput, { color: colors.foreground }]} />
+          autoCorrect={false} autoCapitalize="none" style={[s.searchInput, t.searchInput, { color: colors.foreground }]} />
       </View>
       <ScrollView keyboardShouldPersistTaps="handled">
-        {Platform.OS === "web" && <Pressable accessibilityRole="button" style={s.projectRow}
+        {Platform.OS === "web" && <Pressable accessibilityRole="button" style={[s.projectRow, t.menuItem]}
           onPress={() => {
             if (openAddProject()) closePicker();
             else setError("Add project is unavailable");
           }}>
-          <Icon name="FolderPlus" size={15} color={colors.foregroundMuted} />
-          <Text style={[s.projectLabel, { color: colors.foreground }]}>Add project</Text>
+          <Icon name="FolderPlus" size={icon(15)} color={colors.foregroundMuted} />
+          <Text style={[t.projectLabel, { color: colors.foreground }]}>Add project</Text>
         </Pressable>}
         <Pressable accessibilityRole="button" accessibilityState={{ selected: !selectedProject }}
           onPress={() => { setScope(null); closePicker(); }}
-          style={[s.projectRow, !selectedProject && { backgroundColor: colors.surface2 }]}>
-          <Icon name={selectedProject ? "Folder" : "FolderCheck"} size={15} color={colors.foregroundMuted} />
-          <Text style={[s.projectLabel, { color: colors.foreground }]}>All projects</Text>
+          style={[s.projectRow, t.menuItem, !selectedProject && { backgroundColor: colors.surface2 }]}>
+          <Icon name={selectedProject ? "Folder" : "FolderCheck"} size={icon(15)} color={colors.foregroundMuted} />
+          <Text style={[t.projectLabel, { color: colors.foreground }]}>All projects</Text>
         </Pressable>
         {matchingProjects.map(project => <ProjectChoice key={project.key} project={project} colors={colors}
           selected={selectedProject?.key === project.key} pick={name => { setScope({ key: project.key, name }); closePicker(); }} />)}
-        {matchingProjects.length === 0 && <Text style={[s.message, { color: colors.foregroundMuted }]}>
+        {matchingProjects.length === 0 && <Text style={[t.message, { color: colors.foregroundMuted }]}>
           {projectQuery ? "No matching projects" : "No projects yet"}
         </Text>}
       </ScrollView>
@@ -943,7 +972,7 @@ function Inbox(view: Props) {
             colors={colors} bracket={members.length > 1}>
             {members.map(reference => renderChat(reference, "inbox"))}
           </ThreadGroup>)}
-        {query && shelves.length === 0 ? <Text style={[s.message, { color: colors.foregroundMuted }]}>No matching chats</Text> : null}
+        {query && shelves.length === 0 ? <Text style={[t.message, { color: colors.foregroundMuted }]}>No matching chats</Text> : null}
       </ScrollView>
       {workingCount > 0 && <>
         <ShelfButton label="Working" count={workingCount} open={workingOpen} toggle={() => setWorkingOpen(open => !open)} view={view} />
@@ -958,7 +987,7 @@ function Inbox(view: Props) {
         {snoozedOpen && <ScrollView style={s.drawer} contentContainerStyle={s.list}>{rows("snoozed")}</ScrollView>}
       </>}
     </>}
-    {!!error && <Text accessibilityRole="alert" style={[s.message, { color: colors.statusDanger }]}>{error}</Text>}
+    {!!error && <Text accessibilityRole="alert" style={[t.message, { color: colors.statusDanger }]}>{error}</Text>}
   </View>;
 }
 
@@ -978,31 +1007,24 @@ const s = StyleSheet.create({
   toolbar: { flexDirection: "row", alignItems: "center", paddingHorizontal: 8, minHeight: 38 },
   search: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 7, paddingLeft: 6,
     borderRadius: 7, borderWidth: 1, borderColor: "transparent" },
-  searchInput: { flex: 1, minWidth: 0, minHeight: 32, fontSize: 13, paddingVertical: 5 },
+  searchInput: { flex: 1, minWidth: 0, minHeight: 32, paddingVertical: 5 },
   iconButton: { width: 29, height: 34, alignItems: "center", justifyContent: "center" },
   projectPicker: { marginHorizontal: 4, maxHeight: "55%", borderRadius: 6, borderWidth: StyleSheet.hairlineWidth },
   projectSearch: { flexDirection: "row", alignItems: "center", paddingHorizontal: 8, gap: 4, borderBottomWidth: 1 },
   projectRow: { minHeight: 32, flexDirection: "row", gap: 8, alignItems: "center", paddingHorizontal: 8, borderRadius: 4 },
-  projectLabel: { flex: 1, fontSize: 13, fontWeight: "500" },
   list: { paddingHorizontal: 6, paddingVertical: 4 },
   card: { marginHorizontal: 4, marginVertical: 1, borderRadius: 6 },
   line: { flexDirection: "row", alignItems: "center", minHeight: 20, gap: 6 },
   initials: { minWidth: 18, borderRadius: 4, height: 16, justifyContent: "center", alignItems: "center" },
   status: { flexDirection: "row", alignItems: "center", gap: 4 },
-  statusLabel: { fontSize: 12, fontWeight: "600" },
-  title: { fontSize: 14, lineHeight: 20, marginVertical: 2 },
-  small: { fontSize: 11, lineHeight: 16 },
   action: { position: "absolute", right: 2, top: 2, width: 30, height: 30, alignItems: "center", justifyContent: "center" },
   actionPin: { right: 32 },
   chip: { flexDirection: "row", alignItems: "center", gap: 3, borderRadius: 999, paddingHorizontal: 5, minHeight: 16 },
   subagents: { paddingLeft: 22, paddingRight: 4, paddingVertical: 2 },
   subagentRow: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 26, paddingHorizontal: 10,
     paddingVertical: 4, marginVertical: 1, borderRadius: 6 },
-  subagentTitle: { fontSize: 12, lineHeight: 18 },
   toggle: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 14 },
-  label: { fontSize: 12, fontWeight: "500" },
   drawer: { flexGrow: 0, maxHeight: "40%" },
-  message: { padding: 8, fontSize: 12 },
   // Grouped text starts 17px in (ungrouped cards: 14): group margin 2 + padding 8 + card padding 7.
   group: { paddingLeft: groupRadius, marginHorizontal: 2, marginVertical: 2, borderRadius: groupRadius },
   groupHeader: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 24, paddingLeft: 7, paddingRight: 10, paddingTop: 4 },

@@ -4,6 +4,12 @@
 
 A sidebar for Paseo with chat search, project filtering, working chats, and a settled shelf.
 
+## What's new in 1.2.0
+
+- On phones and other touch layouts, swipe a chat left to settle it. Swipe a settled chat to restore it, or a snoozed one to wake it. The action lights up once the swipe passes halfway; let go and the row folds away.
+- Larger text and touch targets on mobile.
+- Long-press a chat on a mobile browser to open its menu.
+
 ## What's new in 1.1.0
 
 - Right-click a chat to open its context menu; left-click to open the chat.
