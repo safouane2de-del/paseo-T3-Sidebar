@@ -173,16 +173,3 @@ export function onCardPointer(node: unknown, handlers: {
     node.removeEventListener("pointerleave", handlers.leave);
   };
 }
-
-/** Reports the pointer entering and leaving `node` and its children as one area, on web. */
-export function onPointerHover(node: unknown, change: (inside: boolean) => void): (() => void) | undefined {
-  if (Platform.OS !== "web" || !(node instanceof HTMLElement)) return;
-  const enter = () => change(true);
-  const leave = () => change(false);
-  node.addEventListener("pointerenter", enter);
-  node.addEventListener("pointerleave", leave);
-  return () => {
-    node.removeEventListener("pointerenter", enter);
-    node.removeEventListener("pointerleave", leave);
-  };
-}

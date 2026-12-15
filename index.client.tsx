@@ -7,7 +7,7 @@ import {
 import type { PluginAgentSnapshot, PluginWorkspaceSnapshot } from "@getpaseo/plugin";
 import { FlatList, Icon, copyText } from "@getpaseo/plugin/client/ui";
 import {
-  dockNavigation, elementTop, navigateHistory, onCardPointer, onPointerHover, openAddProject, viewportSize,
+  dockNavigation, elementTop, navigateHistory, onCardPointer, openAddProject, viewportSize,
 } from "./client/web";
 import { projectBadgeColors } from "./client/project-color";
 import { pinFilled } from "./client/pin-icon";
@@ -20,6 +20,8 @@ const settledKey = "thread-inbox.settled";
 /** No longer written; still cleared on restore so older settles do not leave it behind. */
 const settledAtKey = "thread-inbox.settledAt";
 const snoozedUntilKey = "thread-inbox.snoozedUntil";
+/** A chat name given in this sidebar. Paseo does not let plugins change an agent's own title. */
+const chatNameKey = "thread-inbox.name";
 type Props = PluginSidebarViewProps;
 type Colors = Props["theme"]["colors"];
 type Shelf = "inbox" | "working" | "settled" | "snoozed";
@@ -95,6 +97,12 @@ function agentPhase(agent: Pick<PluginAgentSnapshot, "status" | "attentionReason
     working: !failed && (agent.status === "running" || agent.status === "initializing"),
     done: (agent.status === "idle" && agent.attentionReason === "finished") || agent.status === "closed",
   };
+}
+
+/** The name given in this sidebar, else Paseo's title. */
+function chatTitle(agent: Pick<PluginAgentSnapshot, "title" | "metadata">, fallback = "Untitled thread") {
+  const name = agent.metadata?.[chatNameKey];
+  return (typeof name === "string" && name) || agent.title || fallback;
 }
 
 const providerBrand = (provider: string) => providerIcons[provider === "claude-code" ? "claude" : provider];
@@ -206,7 +214,7 @@ function SubagentRow({ reference, view }: { reference: AgentRef; view: Props }) 
   const agent = useAgent(reference);
   if (!agent) return null;
   return <SubagentCell reference={reference} workspace={agent.workspace} view={view}
-    title={agent.title || "Subagent"} provider={agent.provider} activity={agent.lastActivityAt}
+    title={chatTitle(agent, "Subagent")} provider={agent.provider} activity={agent.lastActivityAt}
     {...agentPhase(agent)} attention={agent.requiresAttention} />;
 }
 
@@ -256,12 +264,15 @@ function WorkspaceChatRow({ reference, item, view, pending, change, subagents, i
   // Hover is read from the whole row, so moving onto the tick does not hide it.
   const rowRef = React.useRef<any>(null);
   const hasAgent = agent != null;
-  React.useEffect(() => onPointerHover(rowRef.current, setHover), [hasAgent]);
+  const [menuAnchor, setMenuAnchor] = React.useState<{ x: number; y: number } | null>(null);
+  React.useEffect(() => onCardPointer(rowRef.current, {
+    contextMenu: setMenuAnchor, enter: () => setHover(true), leave: () => setHover(false),
+  }), [hasAgent]);
   if (!agent) return null;
   const { colors } = view.theme;
   const { failed, working, done } = agentPhase(agent);
   const attention = agent.requiresAttention && !done;
-  const title = agent.title || "Untitled thread";
+  const title = chatTitle(agent);
   const selected = view.active.agent?.key === reference.key;
   const status = failed ? "Failed" : working ? "Working" : done ? "Done" : attention ? "Needs attention" : "";
   const brand = providerBrand(agent.provider);
@@ -278,6 +289,7 @@ function WorkspaceChatRow({ reference, item, view, pending, change, subagents, i
         toggle={() => setOpen(value => !value)} colors={colors} /> : indent && <View style={[s.initials, t.initials]} />}
       <Pressable accessibilityRole="button" accessibilityLabel={[title, agent.provider, status].filter(Boolean).join(", ")}
         accessibilityState={{ selected }} onPress={() => view.navigation.openAgent(reference)}
+        onLongPress={() => { if (swipe) setMenuAnchor({ x: 0, y: 0 }); }}
         style={[s.line, s.grow, s.chatPress, indent && { paddingLeft: 2 }]}>
         <Text numberOfLines={1} style={[t.subagentTitle, s.grow, {
           color: working ? "#469fff" : failed ? colors.statusDanger : colors.foreground,
@@ -298,6 +310,9 @@ function WorkspaceChatRow({ reference, item, view, pending, change, subagents, i
       </Pressable>}
     </View>
   </SwipeRow>
+  {menuAnchor && <ThreadMenu reference={reference} workspace={agent.workspace} item={item} title={title}
+    settled={false} snoozed={false} pending={pending} change={change} anchor={menuAnchor}
+    compact={view.layout.compact} colors={colors} onClose={() => setMenuAnchor(null)} covers="chat" />}
   {subagents.length > 0 && <Collapse open={open} style={s.chatSubagents}>
     {subagents.map(child => <SubagentRow key={child.key} reference={child} view={view} />)}
   </Collapse>}
@@ -349,7 +364,7 @@ const ThreadRow = React.memo(function ThreadRow({ reference, shelf, pending, cha
   const { failed, done } = agentPhase(agent);
   const snoozeStored = agent.metadata?.[snoozedUntilKey];
   return <ThreadCard reference={reference} workspace={agent.workspace} shelf={shelf} pending={pending}
-    change={change} revive={revive} notify={notify} view={view} title={agent.title || "Untitled thread"}
+    change={change} revive={revive} notify={notify} view={view} title={chatTitle(agent)}
     subagents={childrenOf.get(childrenKey(agent.workspace.key, reference.id)) ?? noChildren} provider={agent.provider}
     chats={shelf === "inbox" || shelf === "working" ? chatsOf.get(agent.workspace.key) ?? noChildren : noChildren}
     childrenOf={childrenOf}
@@ -367,20 +382,25 @@ const viewportMargin = 8;
 const menuMaxHeight = 340;
 const sheetMaxHeight = 300;
 
+type MenuSheet = "snooze" | "custom" | "labels" | "rename" | "renameChat" | "archive";
+
 /**
- * The chat context menu. Mounted only while open, so its sheets are not built for every row. On wide web
+ * The chat context menu. `covers` says what it acts on: a single-chat card stands for its chat and its
+ * workspace, a shared card for the workspace alone, and a row on it for one chat.
+ * Mounted only while open, so its sheets are not built for every row. On wide web
  * layouts sheets fly out beside the menu; elsewhere they replace it.
  */
 function ThreadMenu({ reference, workspace, item, title, settled, snoozed, pending, change, anchor, compact, colors, onClose,
-  workspaceOnly }: {
-  reference: AgentRef; workspace: WorkspaceRef; item: PluginWorkspaceSnapshot; title: string; workspaceOnly: boolean;
+  covers }: {
+  reference: AgentRef; workspace: WorkspaceRef; item: PluginWorkspaceSnapshot; title: string; covers: "both" | "workspace" | "chat";
   settled: boolean; snoozed: boolean; pending: boolean; change: Change; anchor: { x: number; y: number };
   compact: boolean; colors: Colors; onClose: () => void;
 }) {
   const paseo = usePaseo();
   const { t } = useTypeScale();
   const [menuError, setMenuError] = React.useState("");
-  const [sheet, setSheet] = React.useState<"snooze" | "custom" | "labels" | "rename" | "archive" | null>(null);
+  const originalTitle = useAgent(reference, agent => agent.title);
+  const [sheet, setSheet] = React.useState<MenuSheet | null>(null);
   const [sheetTop, setSheetTop] = React.useState(viewportMargin);
   const [editValue, setEditValue] = React.useState("");
   const [menuBusy, setMenuBusy] = React.useState(false);
@@ -391,10 +411,11 @@ function ThreadMenu({ reference, workspace, item, title, settled, snoozed, pendi
     top: Math.max(viewportMargin, Math.min(anchor.y, viewport.height - menuMaxHeight)),
   };
   const flyoutFitsRight = menuPosition.left + 2 * flyoutOffset <= viewport.width;
-  const openSheet = (next: "snooze" | "custom" | "labels" | "rename" | "archive", top: number) => {
+  const openSheet = (next: MenuSheet, top: number) => {
     // Re-hovering the row of the open sheet must not discard what the user typed in it.
     if (next === sheet) return;
     if (next === "rename") setEditValue(item.title ?? item.name);
+    if (next === "renameChat") setEditValue(title);
     if (next === "labels") setEditValue("");
     if (flyoutMode) setSheetTop(Math.max(viewportMargin, Math.min(top, viewport.height - sheetMaxHeight)));
     setSheet(next);
@@ -409,16 +430,16 @@ function ThreadMenu({ reference, workspace, item, title, settled, snoozed, pendi
   };
   const errorNode = !!menuError && <Text accessibilityRole="alert" style={[t.message, { color: colors.statusDanger }]}>{menuError}</Text>;
   const mainMenu = <>
-    <MenuRow colors={colors} disabled={menuBusy} onHoverIn={flyoutMode ? clearSheet : undefined}
+    {covers !== "chat" && <MenuRow colors={colors} disabled={menuBusy} onHoverIn={flyoutMode ? clearSheet : undefined}
       label={item.pinnedAt ? "Unpin workspace" : "Pin workspace"}
       onPress={async () => {
         setMenuBusy(true); setMenuError("");
         try { await paseo.workspaces.ref(workspace).setPinned(!item.pinnedAt); closeMenu(); }
         catch (cause) { setMenuError(errorText(cause)); }
         finally { setMenuBusy(false); }
-      }} />
-    {/* A shared workspace card stands for several chats; each settles or snoozes from its own row. */}
-    {!workspaceOnly && <>
+      }} />}
+    {/* A shared workspace card stands for several chats; each has a menu on its own row. */}
+    {covers !== "workspace" && <>
     <MenuRow colors={colors} disabled={pending || menuBusy} onHoverIn={flyoutMode ? clearSheet : undefined}
       label={snoozed ? "Wake thread" : settled ? "Restore thread" : "Settle thread"}
       onPress={() => {
@@ -431,7 +452,11 @@ function ThreadMenu({ reference, workspace, item, title, settled, snoozed, pendi
         if (flyoutMode && sheet === "snooze") { setSheet(null); return; }
         openSheet("snooze", top);
       }} />
+    <MenuRow colors={colors} chevron highlight={sheet === "renameChat"} label="Rename"
+      onHoverIn={flyoutMode ? top => openSheet("renameChat", top) : undefined}
+      onPress={top => openSheet("renameChat", top)} />
     </>}
+    {covers !== "chat" && <>
     <MenuDivider colors={colors} />
     <MenuRow colors={colors} disabled={menuBusy} label="Copy path" onHoverIn={flyoutMode ? clearSheet : undefined}
       onPress={async () => {
@@ -440,9 +465,9 @@ function ThreadMenu({ reference, workspace, item, title, settled, snoozed, pendi
         catch (cause) { setMenuError(errorText(cause)); }
         finally { setMenuBusy(false); }
       }} />
-    <MenuRow colors={colors} chevron highlight={sheet === "rename"} label="Rename workspace"
+    {covers === "workspace" && <MenuRow colors={colors} chevron highlight={sheet === "rename"} label="Rename workspace"
       onHoverIn={flyoutMode ? top => openSheet("rename", top) : undefined}
-      onPress={top => openSheet("rename", top)} />
+      onPress={top => openSheet("rename", top)} />}
     <MenuRow colors={colors} chevron highlight={sheet === "labels"} label="Labels"
       onHoverIn={flyoutMode ? top => openSheet("labels", top) : undefined}
       onPress={top => openSheet("labels", top)} />
@@ -450,6 +475,7 @@ function ThreadMenu({ reference, workspace, item, title, settled, snoozed, pendi
     <MenuRow colors={colors} chevron danger icon="Trash2" highlight={sheet === "archive"} label="Archive workspace"
       onHoverIn={flyoutMode ? top => openSheet("archive", top) : undefined}
       onPress={top => openSheet("archive", top)} />
+    </>}
   </>;
   const snoozeSheet = <>
     <Text style={[t.message, { color: colors.foregroundMuted }]}>Hide this chat until</Text>
@@ -497,18 +523,46 @@ function ThreadMenu({ reference, workspace, item, title, settled, snoozed, pendi
         finally { setMenuBusy(false); }
       }} />
   </>;
-  const renameSheet = <>
+  const renameWorkspace = async () => {
+    const name = editValue.trim();
+    if (menuBusy || !name) return;
+    setMenuBusy(true); setMenuError("");
+    try { await paseo.workspaces.ref(workspace).setTitle(name); closeMenu(); }
+    catch (cause) { setMenuError(errorText(cause)); }
+    finally { setMenuBusy(false); }
+  };
+  // An empty name, or Paseo's own title, drops the given name so the chat follows Paseo's title again.
+  // A single-chat card stands for its workspace too, so a new name goes to both.
+  const renameChat = async () => {
+    if (menuBusy) return;
+    const name = editValue.trim();
+    setMenuBusy(true); setMenuError("");
+    try {
+      await paseo.agents.ref(reference).setMetadata({ [chatNameKey]: name && name !== originalTitle ? name : null });
+      if (covers === "both" && name && name !== title) await paseo.workspaces.ref(workspace).setTitle(name);
+      closeMenu();
+    }
+    catch (cause) { setMenuError(errorText(cause)); }
+    finally { setMenuBusy(false); }
+  };
+  const renameSheet = <React.Fragment key="rename">
     <Text style={[t.message, { color: colors.foregroundMuted }]}>Workspace name</Text>
     <TextInput accessibilityLabel="Workspace name" value={editValue} onChangeText={setEditValue} autoFocus
+      returnKeyType="done" onSubmitEditing={() => { void renameWorkspace(); }}
       style={[s.menuInput, t.searchInput, { color: colors.foreground, borderColor: colors.border }]} />
-    <MenuRow colors={colors} disabled={menuBusy || !editValue.trim()} label="Save"
-      onPress={async () => {
-        setMenuBusy(true); setMenuError("");
-        try { await paseo.workspaces.ref(workspace).setTitle(editValue.trim()); closeMenu(); }
-        catch (cause) { setMenuError(errorText(cause)); }
-        finally { setMenuBusy(false); }
-      }} />
-  </>;
+    <MenuRow colors={colors} disabled={menuBusy || !editValue.trim()} label="Save" onPress={() => { void renameWorkspace(); }} />
+  </React.Fragment>;
+  const renameChatSheet = <React.Fragment key="renameChat">
+    <Text style={[t.message, { color: colors.foregroundMuted }]}>
+      {covers === "both" ? "Chat and workspace name" : "Chat name in this sidebar"}
+    </Text>
+    <TextInput accessibilityLabel="Chat name" value={editValue} onChangeText={setEditValue} autoFocus
+      placeholder={originalTitle || "Untitled thread"} placeholderTextColor={colors.foregroundMuted}
+      returnKeyType="done" onSubmitEditing={() => { void renameChat(); }}
+      style={[s.menuInput, t.searchInput, { color: colors.foreground, borderColor: colors.border }]} />
+    <MenuRow colors={colors} disabled={menuBusy} label={editValue.trim() ? "Save" : "Use original title"}
+      onPress={() => { void renameChat(); }} />
+  </React.Fragment>;
   const archiveSheet = <>
     <Text style={[t.message, { color: colors.foreground }]}>Archive this workspace and its chats?</Text>
     <MenuRow colors={colors} danger disabled={menuBusy} label="Archive workspace"
@@ -520,7 +574,8 @@ function ThreadMenu({ reference, workspace, item, title, settled, snoozed, pendi
       }} />
   </>;
   const sheetNode = sheet === "snooze" ? snoozeSheet : sheet === "custom" ? customSheet
-    : sheet === "labels" ? labelsSheet : sheet === "rename" ? renameSheet : archiveSheet;
+    : sheet === "labels" ? labelsSheet : sheet === "rename" ? renameSheet
+    : sheet === "renameChat" ? renameChatSheet : archiveSheet;
   return <Modal transparent visible animationType="fade" onRequestClose={closeMenu}>
     <View style={s.menuBackdrop}>
       <Pressable accessibilityRole="button" accessibilityLabel="Close chat menu" onPress={closeMenu} style={s.menuDismiss} />
@@ -718,7 +773,7 @@ function ThreadCard({ reference, workspace, shelf, pending, change, revive, noti
     </Pressable>
     {menuOpen && <ThreadMenu reference={reference} workspace={workspace} item={item} title={title}
       settled={settled} snoozed={snoozed} pending={pending} change={change} anchor={menuAnchor}
-      compact={view.layout.compact} colors={colors} onClose={() => setMenuOpen(false)} workspaceOnly={shared} />}
+      compact={view.layout.compact} colors={colors} onClose={() => setMenuOpen(false)} covers={shared ? "workspace" : "both"} />}
     {pin}
     {actionsShown && !shared && <Pressable accessibilityRole="button" accessibilityLabel={action + " " + title}
         disabled={pending || snoozeBusy} onPress={() => { void runAction(); }}
@@ -891,7 +946,7 @@ function InboxBody(view: Props) {
     return Number.isFinite(until) && until > Date.now();
   };
   const listed = (agent: PluginAgentSnapshot) => !agent.background
-    && (!query || (agent.title || "Untitled thread").toLowerCase().includes(query))
+    && (!query || chatTitle(agent).toLowerCase().includes(query))
     && (isSettled(agent.ref.key, agent.metadata?.[settledKey]) ||
       (projectByWorkspace.has(agent.workspace.key) &&
         (!selectedProject || projectByWorkspace.get(agent.workspace.key) === selectedProject.key)));
