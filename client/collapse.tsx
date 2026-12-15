@@ -1,17 +1,33 @@
 import * as React from "react";
 import { Animated, Easing, Platform, View, type StyleProp, type ViewStyle } from "react-native";
+import { useTypeScale } from "./typography";
 
 /** How long a section takes to open or close. */
 const collapseDuration = 200;
+
+type CollapseProps = { open: boolean; style?: StyleProp<ViewStyle>; children: React.ReactNode };
+
+/**
+ * Opens and closes its children with an animation; closed children unmount. Wide web layouts fold the height.
+ * Phones fade instead: their sections sit inside one long list, which would lay out again on every frame of
+ * a changing height.
+ */
+export function Collapse(props: CollapseProps) {
+  const { compact } = useTypeScale();
+  return compact || Platform.OS !== "web" ? <FadeCollapse {...props} /> : <HeightCollapse {...props} />;
+}
+
+function FadeCollapse({ open, style, children }: CollapseProps) {
+  const fade = useListFade(open);
+  return fade.listed ? <Animated.View style={[style, fade.style]}>{children}</Animated.View> : null;
+}
 
 /**
  * Folds its children open and closed by animating its height between zero and the children's own height,
  * fading them with it. Closed children unmount once the fold finishes. Between folds the height is left to
  * layout, so content that grows or shrinks while open is not clipped.
  */
-export function Collapse({ open, style, children }: {
-  open: boolean; style?: StyleProp<ViewStyle>; children: React.ReactNode;
-}) {
+function HeightCollapse({ open, style, children }: CollapseProps) {
   const [rendered, setRendered] = React.useState(open);
   const [animating, setAnimating] = React.useState(false);
   const [height, setHeight] = React.useState<number | null>(null);
