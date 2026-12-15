@@ -13,6 +13,7 @@ import { projectBadgeColors } from "./client/project-color";
 import { pinFilled } from "./client/pin-icon";
 import { providerIcons } from "./client/provider-icons";
 import { SwipeRow } from "./client/swipe-row";
+import { Collapse, useLingering } from "./client/collapse";
 import { TypeScaleContext, typeScaleFor, useTypeScale } from "./client/typography";
 
 const settledKey = "thread-inbox.settled";
@@ -186,20 +187,18 @@ function MenuDivider({ colors }: { colors: Colors }) {
   return <View style={[s.menuDivider, { backgroundColor: colors.border }]} />;
 }
 
-/** A count chip on a thread card that folds the subagent list open; takes the project badge tint on hover. */
-function FoldChip({ icon, count, label, open, toggle, colors, tint, chevron = false }: {
-  icon: string; count: number; label: string; open: boolean; toggle: () => void; colors: Colors;
-  tint: { background: string; foreground: string }; chevron?: boolean;
+/** The leading chevron that folds a chat's subagents open; a rounded button that lights up on hover. */
+function FoldChevron({ count, open, toggle, colors }: {
+  count: number; open: boolean; toggle: () => void; colors: Colors;
 }) {
   const [hover, setHover] = React.useState(false);
-  const { t, icon: iconSize } = useTypeScale();
-  const muted = hover ? tint.foreground : colors.foregroundMuted;
-  return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ expanded: open }}
-    onPress={toggle} onHoverIn={() => setHover(true)} onHoverOut={() => setHover(false)}
-    style={[s.chip, { backgroundColor: hover ? tint.background : colors.surface2 }]}>
-    <Icon name={icon} size={iconSize(10)} color={muted} />
-    <Text style={[t.chipText, { color: hover ? tint.foreground : colors.foreground }]}>{count}</Text>
-    {chevron && <Icon name={open ? "ChevronUp" : "ChevronDown"} size={iconSize(10)} color={muted} />}
+  const { t, icon } = useTypeScale();
+  // Rows already take surface2 on hover, so the button steps up to the border tone.
+  return <Pressable accessibilityRole="button" accessibilityLabel={count + " subagents"}
+    accessibilityState={{ expanded: open }} onPress={toggle}
+    onHoverIn={() => setHover(true)} onHoverOut={() => setHover(false)}
+    hitSlop={6} style={[s.initials, t.initials, hover && { backgroundColor: colors.border }]}>
+    <Icon name={open ? "ChevronDown" : "ChevronRight"} size={icon(13)} color={hover ? colors.foreground : colors.foregroundMuted} />
   </Pressable>;
 }
 
@@ -250,7 +249,6 @@ function WorkspaceChatRow({ reference, item, view, pending, change, subagents, i
   indent: boolean;
 }) {
   const [open, setOpen] = React.useState(false);
-  const [chevronHover, setChevronHover] = React.useState(false);
   const agent = useAgent(reference);
   const { t, icon, compact } = useTypeScale();
   const [hover, setHover] = React.useState(false);
@@ -276,14 +274,8 @@ function WorkspaceChatRow({ reference, item, view, pending, change, subagents, i
     onCommit={settle}>
     <View ref={rowRef} style={[s.line, s.chatRow, indent && s.chatRowIndent,
       { backgroundColor: selected || hover ? colors.surface2 : "transparent" }]}>
-      {subagents.length > 0 ? <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }}
-        accessibilityLabel={subagents.length + " subagents"} onPress={() => setOpen(value => !value)}
-        onHoverIn={() => setChevronHover(true)} onHoverOut={() => setChevronHover(false)}
-        // The row already takes surface2 on hover, so the button steps up to the border tone.
-        style={[s.chatIcon, s.chevronButton, chevronHover && { backgroundColor: colors.border }]}>
-        <Icon name={open ? "ChevronDown" : "ChevronRight"} size={icon(13)}
-          color={chevronHover ? colors.foreground : colors.foregroundMuted} />
-      </Pressable> : indent && <View style={s.chatIcon} />}
+      {subagents.length > 0 ? <FoldChevron count={subagents.length} open={open}
+        toggle={() => setOpen(value => !value)} colors={colors} /> : indent && <View style={[s.initials, t.initials]} />}
       <Pressable accessibilityRole="button" accessibilityLabel={[title, agent.provider, status].filter(Boolean).join(", ")}
         accessibilityState={{ selected }} onPress={() => view.navigation.openAgent(reference)}
         style={[s.line, s.grow, s.chatPress, indent && { paddingLeft: 2 }]}>
@@ -306,9 +298,9 @@ function WorkspaceChatRow({ reference, item, view, pending, change, subagents, i
       </Pressable>}
     </View>
   </SwipeRow>
-  {open && subagents.length > 0 && <View style={s.chatSubagents}>
+  {subagents.length > 0 && <Collapse open={open} style={s.chatSubagents}>
     {subagents.map(child => <SubagentRow key={child.key} reference={child} view={view} />)}
-  </View>}
+  </Collapse>}
   </>;
 }
 
@@ -363,8 +355,7 @@ const ThreadRow = React.memo(function ThreadRow({ reference, shelf, pending, cha
     childrenOf={childrenOf}
     pendingKeys={pendingKeys}
     activity={agent.lastActivityAt} failed={failed} done={done} attention={agent.requiresAttention && !done}
-    snoozedUntil={typeof snoozeStored === "string" ? snoozeStored : null}
-    backgroundCount={agent.backgroundWork?.count ?? 0} />;
+    snoozedUntil={typeof snoozeStored === "string" ? snoozeStored : null} />;
 });
 
 /** Menu panel width; must match s.menuPanel. */
@@ -556,13 +547,13 @@ function ThreadMenu({ reference, workspace, item, title, settled, snoozed, pendi
 const InProjectGroup = React.createContext(false);
 
 function ThreadCard({ reference, workspace, shelf, pending, change, revive, notify, view, title, provider, activity,
-  failed, done, attention, snoozedUntil, backgroundCount, subagents, chats, pendingKeys, childrenOf }: {
+  failed, done, attention, snoozedUntil, subagents, chats, pendingKeys, childrenOf }: {
   childrenOf: ChildrenOf;
   reference: AgentRef; workspace: WorkspaceRef; shelf: Shelf; pending: boolean; change: Change; revive: Revive;
   subagents: readonly AgentRef[]; chats: readonly AgentRef[]; pendingKeys: ReadonlyMap<string, boolean>;
   notify: (message: string) => void; view: Props;
   title: string; provider: string; activity: string; failed: boolean; done: boolean; attention: boolean;
-  snoozedUntil: string | null; backgroundCount: number;
+  snoozedUntil: string | null;
 }) {
   const item = useWorkspace(workspace);
   const hosts = useHosts();
@@ -579,6 +570,7 @@ function ThreadCard({ reference, workspace, shelf, pending, change, revive, noti
   const [menuAnchor, setMenuAnchor] = React.useState({ x: 0, y: 0 });
   const cardRef = React.useRef<any>(null);
   const [pinBusy, setPinBusy] = React.useState(false);
+  const [pinHover, setPinHover] = React.useState(false);
   const [snoozeBusy, setSnoozeBusy] = React.useState(false);
   const [subagentsOpen, setSubagentsOpen] = React.useState(false);
   const [actionHover, setActionHover] = React.useState(false);
@@ -590,18 +582,6 @@ function ThreadCard({ reference, workspace, shelf, pending, change, revive, noti
     enter: () => setHoveredThread(reference.key),
     leave: () => { if (hoveredThread.key === reference.key) setHoveredThread(null); },
   }), [hasItem, reference.key]);
-  const [backgroundItems, setBackgroundItems] = React.useState<readonly {
-    id: string; kind: string; description: string | null; command?: string; startedAt: string;
-  }[]>([]);
-  // The chip count comes from the snapshot; the item list is only read while the panel is unfolded.
-  const watchBackground = subagentsOpen && backgroundCount > 0;
-  React.useEffect(() => {
-    if (!watchBackground) {
-      setBackgroundItems([]);
-      return;
-    }
-    return paseo.agents.ref(reference).backgroundWork.subscribe(setBackgroundItems, { onError: () => {} });
-  }, [watchBackground, reference, paseo]);
   // Snoozed rows count down; memoized rows would otherwise only refresh on agent updates.
   useNow(shelf === "snoozed" ? 30000 : null);
   if (!item) return null;
@@ -643,6 +623,30 @@ function ThreadCard({ reference, workspace, shelf, pending, change, revive, noti
   };
   // Touch layouts settle, restore or wake a chat with a swipe to the left.
   const swipe = (compact || Platform.OS !== "web") && !shared;
+  const actionsShown = hover || Platform.OS !== "web";
+  // Sits between the time and the settle tick. A pinned card keeps the button, in place, when the pointer leaves.
+  const pinShown = actionsShown || item.pinnedAt != null;
+  const pin = pinShown && <Pressable accessibilityRole="button"
+    accessibilityLabel={(item.pinnedAt ? "Unpin " : "Pin ") + (shared ? heading : title)} disabled={pinBusy}
+    onHoverIn={() => setPinHover(true)} onHoverOut={() => setPinHover(false)}
+    onPress={async () => {
+      setPinBusy(true);
+      try { await paseo.workspaces.ref(workspace).setPinned(!item.pinnedAt); }
+      catch (cause) {
+        notify("Could not " + (item.pinnedAt ? "unpin " : "pin ") + title + ". " + errorText(cause));
+      }
+      finally { setPinBusy(false); }
+    }}
+    style={[s.action, !shared && s.actionPin, { opacity: pinBusy ? 0.45 : 1 }]}>
+    <View style={[s.initials, t.initials, pinHover && { backgroundColor: colors.border }]}>
+      <Icon icon={item.pinnedAt || pinHover ? pinFilled : "Pin"} size={icon(13)}
+        color={pinHover ? colors.foreground : colors.foregroundMuted} />
+    </View>
+  </Pressable>;
+  // Subagents fold out from a chevron before the title, as they do on the rows of a shared card.
+  const foldable = !shared && !compactRow && subagents.length > 0;
+  const chevron = <FoldChevron count={subagents.length} open={subagentsOpen}
+    toggle={() => setSubagentsOpen(open => !open)} colors={colors} />;
   return <>
   {compactRow && <DraftReviver reference={reference} revive={revive} />}
   <SwipeRow enabled={swipe} locked={pending || snoozeBusy} label={action} icon={actionIcon}
@@ -665,46 +669,47 @@ function ThreadCard({ reference, workspace, shelf, pending, change, revive, noti
             {project.slice(0, 2).toUpperCase()}
           </Text>
         </View>}
-        {item.pinnedAt && <Icon icon={pinFilled} size={icon(11)} color={colors.foregroundMuted} />}
+        {titleFirst && foldable && chevron}
         {titleFirst ? <Text numberOfLines={1} style={[t.title, s.grow,
           { color: colors.foreground, fontWeight: selected || (done && !shared) ? "600" : "400" }]}>{heading}</Text>
         : compactRow ? <View style={s.grow}>
           <Text numberOfLines={1} style={[t.rowTitle, { fontWeight: selected ? "600" : "400", color: colors.foreground }]}>{title}</Text>
           <Text numberOfLines={1} style={[t.small, { color: colors.foregroundMuted }]}>{project}</Text>
         </View> : <Text numberOfLines={1} style={[t.small, s.grow, { color: colors.foregroundMuted }]}>{project}</Text>}
-        {/* The card carries its chats' time: the running timer, or the newest activity. Room for the pin. */}
-        {shared && <View style={{ marginRight: hover || Platform.OS !== "web" ? 28 : 0 }}>
+        {/* A shared card carries its chats' time: the running timer, or the newest activity. */}
+        {shared && <View style={{ marginRight: pinShown ? 28 : 0 }}>
           {working ? <WorkingTime since={item.status === "running" ? item.statusEnteredAt : null} />
             : <SharedAge chats={chats} colors={colors} />}
         </View>}
-        {!shared && <View style={{ marginRight: hover || Platform.OS !== "web" ? 56 : 0 }}>
+        {!shared && <View style={{ marginRight: pinShown ? 56 : 0 }}>
           {compactRow ? <Text style={[t.small, { color: colors.foregroundMuted }]}>{settled ? age : snoozeLabel}</Text> :
             <StatusIndicator failed={failed} working={working} done={done} attention={attention} age={age}
               workingSince={item.status === "running" ? item.statusEnteredAt : null} colors={colors} />}
         </View>}
       </View>
       {!compactRow && <>
-        {!titleFirst && <Text numberOfLines={1} style={[t.title,
-          { color: colors.foreground, fontWeight: selected || (done && !shared) ? "600" : "400" }]}>{heading}</Text>}
-        {shared ? <View style={[s.line, { minHeight: 16, marginRight: hover || Platform.OS !== "web" ? 28 : 0 }]}>
+        {!titleFirst && <View style={s.line}>
+          {foldable && chevron}
+          <Text numberOfLines={1} style={[t.title, s.grow,
+            { color: colors.foreground, fontWeight: selected || (done && !shared) ? "600" : "400" }]}>{heading}</Text>
+        </View>}
+        {shared ? <View style={[s.line, { minHeight: 16 }]}>
           {/* Each chat row names its branch, so the shared card only names the host. */}
-          <Icon name="Server" size={icon(13)} color={colors.foregroundMuted} />
+          <View style={[s.initials, t.initials]}>
+            <Icon name="Server" size={icon(13)} color={colors.foregroundMuted} />
+          </View>
           <Text numberOfLines={1} style={[t.small, s.grow, { color: colors.foregroundMuted }]}>{host}</Text>
         </View> : <View style={[s.line, { minHeight: 16 }]}>
           {/* The host always leads the line; inbox rows follow it with the branch or workspace. */}
-          <Icon name="Server" size={icon(13)} color={colors.foregroundMuted} />
+          <View style={[s.initials, t.initials]}>
+            <Icon name="Server" size={icon(13)} color={colors.foregroundMuted} />
+          </View>
           <Text numberOfLines={1} style={[t.small, card || !hostLabel ? s.grow : s.shrink, { color: colors.foregroundMuted }]}>
             {card || !hostLabel ? host : hostLabel}
           </Text>
           {!card && hostLabel && <Text numberOfLines={1} style={[t.small, s.grow, { color: colors.foregroundMuted }]}>
             {item.branch ? "\u2442  " + item.branch : item.name}
           </Text>}
-          {subagents.length > 0 && <FoldChip icon="Bot" count={subagents.length} chevron
-            label={subagents.length + " subagents"} open={subagentsOpen}
-            toggle={() => setSubagentsOpen(open => !open)} colors={colors} tint={badge} />}
-          {backgroundCount > 0 && <FoldChip icon="Activity" count={backgroundCount}
-            label={backgroundCount + " background tasks"} open={subagentsOpen}
-            toggle={() => setSubagentsOpen(open => !open)} colors={colors} tint={badge} />}
           <View accessibilityRole="image" accessibilityLabel={provider}>
             <Icon icon={brand ?? "Bot"} size={icon(15)} color={colors.foregroundMuted} />
           </View>
@@ -714,28 +719,14 @@ function ThreadCard({ reference, workspace, shelf, pending, change, revive, noti
     {menuOpen && <ThreadMenu reference={reference} workspace={workspace} item={item} title={title}
       settled={settled} snoozed={snoozed} pending={pending} change={change} anchor={menuAnchor}
       compact={view.layout.compact} colors={colors} onClose={() => setMenuOpen(false)} workspaceOnly={shared} />}
-    {(hover || Platform.OS !== "web") && <>
-      <Pressable accessibilityRole="button" accessibilityLabel={(item.pinnedAt ? "Unpin " : "Pin ") + title}
-        disabled={pinBusy} onPress={async () => {
-          setPinBusy(true);
-          try { await paseo.workspaces.ref(workspace).setPinned(!item.pinnedAt); }
-          catch (cause) {
-            notify("Could not " + (item.pinnedAt ? "unpin " : "pin ") + title + ". " +
-              errorText(cause));
-          }
-          finally { setPinBusy(false); }
-        }}
-        style={[s.action, !shared && s.actionPin, { opacity: pinBusy ? 0.45 : 1 }]}>
-        <Icon icon={item.pinnedAt ? pinFilled : "Pin"} size={14} color={colors.foregroundMuted} />
-      </Pressable>
-      {!shared && <Pressable accessibilityRole="button" accessibilityLabel={action + " " + title}
+    {pin}
+    {actionsShown && !shared && <Pressable accessibilityRole="button" accessibilityLabel={action + " " + title}
         disabled={pending || snoozeBusy} onPress={() => { void runAction(); }}
         onHoverIn={() => setActionHover(true)} onHoverOut={() => setActionHover(false)}
         style={[s.action, { opacity: pending || snoozeBusy ? 0.45 : 1 }]}>
         <Icon name={actionIcon} size={14}
           color={!actionHover ? colors.foregroundMuted : snoozed || settled ? colors.foreground : colors.statusSuccess} />
       </Pressable>}
-    </>}
   </View>
   </SwipeRow>
     {shared && <View style={s.chats}>
@@ -744,29 +735,9 @@ function ThreadCard({ reference, workspace, shelf, pending, change, revive, noti
         indent={chats.some(other => childrenOf.has(childrenKey(workspace.key, other.id)))}
         pending={pendingKeys.has(chat.key)} change={change} />)}
     </View>}
-    {!shared && subagentsOpen && (subagents.length > 0 || backgroundCount > 0) && <View style={s.subagents}>
+    {foldable && <Collapse open={subagentsOpen} style={s.subagents}>
       {subagents.map(child => <SubagentRow key={child.key} reference={child} view={view} />)}
-      {backgroundItems.map(task => <Pressable key={task.id} accessibilityRole="button"
-        accessibilityLabel={(task.description ?? task.command ?? task.kind) + ", running"}
-        onPress={() => view.navigation.openAgent(reference)} style={s.subagentRow}>
-        <Icon name={task.command ? "Terminal" : "Activity"} size={icon(12)} color={colors.foregroundMuted} />
-        <Text numberOfLines={1} style={[t.small, s.grow, { color: colors.foregroundMuted }]}>
-          {task.description ?? task.command ?? task.kind}
-        </Text>
-        <Text style={[t.small, { color: colors.foregroundMuted }]}>
-          {formatAge(task.startedAt)}
-        </Text>
-      </Pressable>)}
-      {backgroundCount > 0 && backgroundItems.length === 0 && <Pressable accessibilityRole="button"
-        accessibilityLabel={backgroundCount + " background tasks, open thread"}
-        onPress={() => view.navigation.openAgent(reference)} style={s.subagentRow}>
-        <Icon name="Activity" size={12} color={colors.foregroundMuted} />
-        <Text style={[t.small, s.grow, { color: colors.foregroundMuted }]}>
-          {backgroundCount} background task{backgroundCount === 1 ? "" : "s"} running
-        </Text>
-        <Icon name="ChevronRight" size={12} color={colors.foregroundMuted} />
-      </Pressable>}
-    </View>}
+    </Collapse>}
   </>;
 }
 
@@ -852,6 +823,17 @@ function InboxBody(view: Props) {
   const [workingOpen, setWorkingOpen] = React.useState(true);
   const [settledOpen, setSettledOpen] = React.useState(true);
   const [snoozedOpen, setSnoozedOpen] = React.useState(false);
+  // Shelf drawers take at most this share of the panel; a number, since they sit inside animated folds.
+  const [panelHeight, setPanelHeight] = React.useState(0);
+  const drawer = { flexGrow: 0, maxHeight: panelHeight > 0 ? panelHeight * 0.4 : 320 };
+  // Compact layouts list settled chats as entries of their own, so each folds by itself. They stay listed
+  // while folding shut, and fold open only when the shelf was just opened, not when scrolled into view.
+  const settledListed = useLingering(settledOpen);
+  const settledOpenedAt = React.useRef(0);
+  const toggleSettled = () => setSettledOpen(open => {
+    if (!open) settledOpenedAt.current = Date.now();
+    return !open;
+  });
   // Re-evaluates shelf grouping so expired snoozes move back to the inbox.
   useNow(30000);
   const [error, setError] = React.useState("");
@@ -929,8 +911,8 @@ function InboxBody(view: Props) {
   });
   const childrenOf: ChildrenOf = React.useMemo(
     () => new Map(childGroups.map(group => [group.key, group.items])), [childGroups]);
-  // A subagent shown under its parent's Bot chip is not listed again in the shelves, even once closed: its
-  // parent must be listed and in the same workspace, the same rule the chip uses.
+  // A subagent shown under its parent's chevron is not listed again in the shelves, even once closed: its
+  // parent must be listed and in the same workspace, the same rule the chevron uses.
   const underParent = (agent: PluginAgentSnapshot) => {
     const parent = parentIdOf(agent);
     return parent !== null && listedWorkspace.get(parent) === agent.workspace.key;
@@ -1037,24 +1019,25 @@ function InboxBody(view: Props) {
       compactSticky.push(compactSections.length);
       pushNode(<ShelfButton key="working" label="Working" count={workingCount} open={workingOpen}
         toggle={() => setWorkingOpen(open => !open)} view={view} />);
-      if (workingOpen) pushNode(<View key="working-body">{rows("working")}</View>);
+      pushNode(<Collapse key="working-body" open={workingOpen}>{rows("working")}</Collapse>);
     }
     compactSticky.push(compactSections.length);
     pushNode(<ShelfButton key="settled" label="Settled" count={settledCount} open={settledOpen}
-      toggle={() => setSettledOpen(open => !open)} view={view} />);
-    if (settledOpen) {
+      toggle={toggleSettled} view={view} />);
+    if (settledListed) {
       for (const reference of settledChats) compactSections.push({ key: reference.key, settled: reference });
-      if (settledCount === 0) pushNode(<View key="settled-empty">{settledEmpty}</View>);
+      if (settledCount === 0) pushNode(<Collapse key="settled-empty" open={settledOpen}>{settledEmpty}</Collapse>);
     }
     if (snoozedCount > 0) {
       compactSticky.push(compactSections.length);
       pushNode(<ShelfButton key="snoozed" label="Snoozed" count={snoozedCount} open={snoozedOpen}
         toggle={() => setSnoozedOpen(open => !open)} view={view} />);
-      if (snoozedOpen) pushNode(<View key="snoozed-body">{rows("snoozed")}</View>);
+      pushNode(<Collapse key="snoozed-body" open={snoozedOpen}>{rows("snoozed")}</Collapse>);
     }
   }
 
-  return <View testID="thread-inbox-layout" style={[s.panel, { backgroundColor: colors.surface0 }]}>
+  return <View testID="thread-inbox-layout" style={[s.panel, { backgroundColor: colors.surface0 }]}
+    onLayout={event => setPanelHeight(event.nativeEvent.layout.height)}>
     {/* Paseo draws the sidebar toggle, Search and New workspace above this view. History buttons are ours. */}
     <View style={[s.toolbar, view.layout.compact && { minHeight: 48, gap: 2 }]}>
       {Platform.OS === "web" && !view.layout.compact && <>
@@ -1113,7 +1096,11 @@ function InboxBody(view: Props) {
     {view.layout.compact ? <FlatList style={s.grow} data={compactSections} stickyHeaderIndices={compactSticky}
         contentContainerStyle={s.list} keyboardShouldPersistTaps="handled" extraData={renderChat}
         keyExtractor={entry => entry.key}
-        renderItem={({ item: entry }) => "settled" in entry ? renderChat(entry.settled, "settled") : <>{entry.node}</>} />
+        renderItem={({ item: entry }) => "settled" in entry
+          ? <Collapse open={settledOpen} appear={Date.now() - settledOpenedAt.current < 300}>
+            {renderChat(entry.settled, "settled")}
+          </Collapse>
+          : <>{entry.node}</>} />
     : <>
       <ScrollView style={s.grow} contentContainerStyle={s.list} keyboardShouldPersistTaps="handled">
         {inboxGroups.map(([projectKey, members]) =>
@@ -1125,15 +1112,21 @@ function InboxBody(view: Props) {
       </ScrollView>
       {workingCount > 0 && <>
         <ShelfButton label="Working" count={workingCount} open={workingOpen} toggle={() => setWorkingOpen(open => !open)} view={view} />
-        {workingOpen && <ScrollView style={s.drawer} contentContainerStyle={s.list}>{rows("working")}</ScrollView>}
+        <Collapse open={workingOpen}>
+          <ScrollView style={drawer} contentContainerStyle={s.list}>{rows("working")}</ScrollView>
+        </Collapse>
       </>}
-      <ShelfButton label="Settled" count={settledCount} open={settledOpen} toggle={() => setSettledOpen(open => !open)} view={view} />
-      {settledOpen && <FlatList style={s.drawer} contentContainerStyle={s.list} keyboardShouldPersistTaps="handled"
+      <ShelfButton label="Settled" count={settledCount} open={settledOpen} toggle={toggleSettled} view={view} />
+      <Collapse open={settledOpen}>
+      <FlatList style={drawer} contentContainerStyle={s.list} keyboardShouldPersistTaps="handled"
         data={settledChats} keyExtractor={reference => reference.key} extraData={renderChat}
-        renderItem={({ item: reference }) => renderChat(reference, "settled")} ListEmptyComponent={settledEmpty} />}
+        renderItem={({ item: reference }) => renderChat(reference, "settled")} ListEmptyComponent={settledEmpty} />
+      </Collapse>
       {snoozedCount > 0 && <>
         <ShelfButton label="Snoozed" count={snoozedCount} open={snoozedOpen} toggle={() => setSnoozedOpen(open => !open)} view={view} />
-        {snoozedOpen && <ScrollView style={s.drawer} contentContainerStyle={s.list}>{rows("snoozed")}</ScrollView>}
+        <Collapse open={snoozedOpen}>
+          <ScrollView style={drawer} contentContainerStyle={s.list}>{rows("snoozed")}</ScrollView>
+        </Collapse>
       </>}
     </>}
     {!!error && <Text accessibilityRole="alert" style={[t.message, { color: colors.statusDanger }]}>{error}</Text>}
@@ -1165,23 +1158,21 @@ const s = StyleSheet.create({
   list: { paddingHorizontal: 6, paddingVertical: 4 },
   card: { marginHorizontal: 4, marginVertical: 1, borderRadius: 6 },
   line: { flexDirection: "row", alignItems: "center", minHeight: 20, gap: 6 },
+  // The leading box shared by project badges, fold chevrons and host icons, so the text after them lines up.
   initials: { minWidth: 18, borderRadius: 4, height: 16, justifyContent: "center", alignItems: "center" },
   status: { flexDirection: "row", alignItems: "center", gap: 4 },
   action: { position: "absolute", right: 2, top: 2, width: 30, height: 30, alignItems: "center", justifyContent: "center" },
   actionPin: { right: 32 },
-  chip: { flexDirection: "row", alignItems: "center", gap: 3, borderRadius: 999, paddingHorizontal: 5, minHeight: 16 },
   chats: { paddingLeft: 14, paddingRight: 2, paddingBottom: 2 },
   chatRow: { paddingRight: 6, marginVertical: 1, borderRadius: 6 },
   chatPress: { minHeight: 26, paddingLeft: 10, paddingVertical: 3 },
   chatRowIndent: { paddingLeft: 2 },
   chatSubagents: { paddingLeft: 18 },
   chatIcon: { width: 20, height: 20, alignItems: "center", justifyContent: "center" },
-  chevronButton: { borderRadius: 5 },
   subagents: { paddingLeft: 22, paddingRight: 4, paddingVertical: 2 },
   subagentRow: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 26, paddingHorizontal: 10,
     paddingVertical: 4, marginVertical: 1, borderRadius: 6 },
   toggle: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 14 },
-  drawer: { flexGrow: 0, maxHeight: "40%" },
   // Grouped text starts 17px in (ungrouped cards: 14): group margin 2 + padding 8 + card padding 7.
   group: { paddingLeft: groupRadius, marginHorizontal: 2, marginVertical: 2, borderRadius: groupRadius },
   groupHeader: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 24, paddingLeft: 7, paddingRight: 10, paddingTop: 4 },

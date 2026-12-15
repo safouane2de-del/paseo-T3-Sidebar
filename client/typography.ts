@@ -13,7 +13,6 @@ const regular = StyleSheet.create({
   projectLabel: { flex: 1, fontSize: 13, fontWeight: "500" },
   subagentTitle: { fontSize: 12, lineHeight: 18 },
   searchInput: { fontSize: 13 },
-  chipText: { fontSize: 10, fontWeight: "600" },
   initialsText: { fontSize: 9, fontWeight: "700" },
   initials: { minWidth: 18, height: 16 },
   iconButton: { width: 29, height: 34 },
@@ -33,7 +32,6 @@ const compact = StyleSheet.create({
   subagentTitle: { fontSize: 14, lineHeight: 20 },
   // 16px keeps iOS Safari from zooming the page when the search field takes focus.
   searchInput: { fontSize: 16 },
-  chipText: { fontSize: 12, fontWeight: "600" },
   initialsText: { fontSize: 11, fontWeight: "700" },
   initials: { minWidth: 22, height: 20 },
   iconButton: { width: 40, height: 44 },
