@@ -28,7 +28,7 @@ A sidebar for Paseo with chat search, project filtering, and shelves for working
 
 ## Install
 
-Install from this repository with `paseo plugin install git:viteinfinite/paseo-T3-Sidebar`, then select T3-Sidebar in Settings > Sidebar.
+Install from this repository with `paseo plugin install git:safouane2de-del/paseo-T3-Sidebar`, then select T3-Sidebar in Settings > Sidebar.
 
 ## Use
 
