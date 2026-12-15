@@ -1,20 +1,37 @@
 /// <reference lib="dom" />
 import { Platform } from "react-native";
 
-export function dockNavigation() {
+/**
+ * Moves Paseo's header navigation rows behind the inbox's menu button. Paseo draws those rows only
+ * while some item is placed in the sidebar header, so `onAvailable` reports whether there is a menu
+ * to show; the button is wired once it renders.
+ */
+export function dockNavigation(onAvailable: (available: boolean) => void) {
   if (Platform.OS !== "web" || typeof document === "undefined") return;
   const searchStyle = document.createElement("style");
   searchStyle.textContent = '[data-testid="thread-inbox-layout"] input:focus { outline: none; }';
   document.head.append(searchStyle);
-  let cleanup = mountNavigation();
-  const observer = new MutationObserver(() => {
-    cleanup = mountNavigation();
-    if (cleanup) observer.disconnect();
-  });
-  if (!cleanup) observer.observe(document.body, { childList: true, subtree: true });
+  let docked: { button: HTMLElement; navigation: HTMLElement; cleanup: () => void } | undefined;
+  const sync = () => {
+    const sidebar = findSidebar();
+    const navigation = sidebar?.querySelector<HTMLElement>('[data-testid="sidebar-nav-scroll"]') ?? undefined;
+    const button = sidebar?.querySelector<HTMLElement>('[data-testid="thread-inbox-navigation"]') ?? undefined;
+    if (docked?.button !== button || docked?.navigation !== navigation) {
+      docked?.cleanup();
+      docked = sidebar && button && navigation
+        ? { button, navigation, cleanup: mountNavigation(sidebar, button, navigation) }
+        : undefined;
+    }
+    onAvailable(navigation !== undefined);
+  };
+  sync();
+  // Compact layouts have no docked sidebar to watch; the caller re-runs this when the layout changes.
+  const sidebar = findSidebar();
+  const observer = new MutationObserver(sync);
+  if (sidebar) observer.observe(sidebar, { childList: true, subtree: true });
   return () => {
     observer.disconnect();
-    cleanup?.();
+    docked?.cleanup();
     searchStyle.remove();
   };
 }
@@ -32,23 +49,11 @@ export function openAddProject() {
   return clickSidebarAction("sidebar-add-project");
 }
 
-export function openNewChat() {
-  return clickSidebarAction("sidebar-global-new-workspace");
-}
-
 function clickSidebarAction(testId: string) {
   if (Platform.OS !== "web") return false;
   const trigger = findSidebar()?.querySelector<HTMLElement>(`[data-testid="${testId}"]`);
   if (!trigger) return false;
   trigger.click();
-  return true;
-}
-
-export function closeSidebar() {
-  if (Platform.OS !== "web") return false;
-  const button = document.querySelector<HTMLElement>('[data-testid="menu-button"]');
-  if (!button) return false;
-  button.click();
   return true;
 }
 
@@ -58,13 +63,9 @@ export function navigateHistory(direction: "back" | "forward") {
   else window.history.forward();
 }
 
-function mountNavigation() {
-  const sidebar = findSidebar();
-  const button = sidebar?.querySelector<HTMLElement>('[data-testid="thread-inbox-navigation"]');
-  const navigation = sidebar?.querySelector<HTMLElement>('[data-testid="sidebar-nav-scroll"]');
-  if (!button || !navigation) return;
-  const separator = sidebar?.querySelector<HTMLElement>('[data-testid="sidebar-nav-separator"]');
-  const footer = sidebar?.querySelector<HTMLElement>('[data-testid="sidebar-footer"]');
+function mountNavigation(sidebar: HTMLElement, button: HTMLElement, navigation: HTMLElement) {
+  const separator = sidebar.querySelector<HTMLElement>('[data-testid="sidebar-nav-separator"]');
+  const footer = sidebar.querySelector<HTMLElement>('[data-testid="sidebar-footer"]');
   const previousFooterBorder = footer?.style.borderTopWidth;
   if (footer) footer.style.borderTopWidth = "0px";
   const previousNav = navigation.style.cssText;
@@ -78,13 +79,12 @@ function mountNavigation() {
   if (separator) separator.style.display = "none";
 
   function setOpen(open: boolean) {
-    if (!navigation || !button) return;
     button.setAttribute("aria-expanded", String(open));
     navigation.style.cssText = previousNav;
     navigation.style.display = open ? "flex" : "none";
     if (!open) return;
     const bounds = button.getBoundingClientRect();
-    const panel = sidebar?.querySelector('[data-testid="thread-inbox-layout"]')?.getBoundingClientRect();
+    const panel = sidebar.querySelector('[data-testid="thread-inbox-layout"]')?.getBoundingClientRect();
     if (!panel) return;
     const background = getComputedStyle(navigation.parentElement ?? navigation).backgroundColor;
     Object.assign(navigation.style, {
@@ -135,5 +135,41 @@ function mountNavigation() {
     document.removeEventListener("pointerdown", closeOutside);
     document.removeEventListener("keydown", closeOnEscape);
     window.removeEventListener("resize", reposition);
+  };
+}
+
+/** Top edge of a rendered view in viewport pixels, or 0 off the web. */
+export function elementTop(node: unknown): number {
+  if (Platform.OS !== "web" || !(node instanceof HTMLElement)) return 0;
+  return node.getBoundingClientRect().top;
+}
+
+/** Viewport size in pixels. Off the web it is unbounded, so clamps against it do nothing. */
+export function viewportSize(): { width: number; height: number } {
+  if (Platform.OS !== "web" || typeof window === "undefined") return { width: Infinity, height: Infinity };
+  return { width: window.innerWidth, height: window.innerHeight };
+}
+
+/**
+ * Wires right-click and pointer hover on a rendered view. Pressable hover does not cover the action
+ * buttons layered on a card, so the card listens on its own element. Returns a cleanup, or nothing
+ * off the web.
+ */
+export function onCardPointer(node: unknown, handlers: {
+  contextMenu: (position: { x: number; y: number }) => void; enter: () => void; leave: () => void;
+}): (() => void) | undefined {
+  if (Platform.OS !== "web" || !(node instanceof HTMLElement)) return;
+  const contextMenu = (event: MouseEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    handlers.contextMenu({ x: event.clientX, y: event.clientY });
+  };
+  node.addEventListener("contextmenu", contextMenu);
+  node.addEventListener("pointerenter", handlers.enter);
+  node.addEventListener("pointerleave", handlers.leave);
+  return () => {
+    node.removeEventListener("contextmenu", contextMenu);
+    node.removeEventListener("pointerenter", handlers.enter);
+    node.removeEventListener("pointerleave", handlers.leave);
   };
 }
