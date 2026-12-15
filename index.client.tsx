@@ -7,7 +7,7 @@ import {
 import type { PluginAgentSnapshot, PluginWorkspaceSnapshot } from "@getpaseo/plugin";
 import { FlatList, Icon, copyText } from "@getpaseo/plugin/client/ui";
 import {
-  dockNavigation, elementTop, navigateHistory, onCardPointer, openAddProject, viewportSize,
+  dockNavigation, elementTop, navigateHistory, onCardPointer, onPointerHover, openAddProject, viewportSize,
 } from "./client/web";
 import { projectBadgeColors } from "./client/project-color";
 import { pinFilled } from "./client/pin-icon";
@@ -61,6 +61,8 @@ type Revive = (reference: AgentRef) => Promise<void>;
 /** Child agents by `childrenKey(workspace, parent id)`, built once for the whole sidebar. */
 type ChildrenOf = ReadonlyMap<string, readonly AgentRef[]>;
 const noChildren: readonly AgentRef[] = Object.freeze([]);
+/** Open chats by workspace key, newest first, for workspaces with more than one; they share one card. */
+type ChatsOf = ReadonlyMap<string, readonly AgentRef[]>;
 /**
  * Spawned agents name their parent through parentAgent or, on older hosts, the paseo.parent-agent-id label.
  * Only children in the parent's own workspace count, so a thread started in another project keeps its own cell.
@@ -237,6 +239,97 @@ function SubagentCell({ reference, workspace, view, title, provider, activity, w
 }
 
 /**
+ * One chat of a shared workspace card on a single line: title, branch, agent. A running chat's title turns
+ * blue; the card above carries the time. On hover the settle tick takes the agent icon's place, and touch
+ * layouts settle with a swipe.
+ */
+function WorkspaceChatRow({ reference, item, view, pending, change, subagents, indent }: {
+  reference: AgentRef; item: PluginWorkspaceSnapshot; view: Props; pending: boolean; change: Change;
+  subagents: readonly AgentRef[];
+  /** Some chat on the card has subagents, so every row keeps the chevron's column. */
+  indent: boolean;
+}) {
+  const [open, setOpen] = React.useState(false);
+  const [chevronHover, setChevronHover] = React.useState(false);
+  const agent = useAgent(reference);
+  const { t, icon, compact } = useTypeScale();
+  const [hover, setHover] = React.useState(false);
+  const [settleHover, setSettleHover] = React.useState(false);
+  // Hover is read from the whole row, so moving onto the tick does not hide it.
+  const rowRef = React.useRef<any>(null);
+  const hasAgent = agent != null;
+  React.useEffect(() => onPointerHover(rowRef.current, setHover), [hasAgent]);
+  if (!agent) return null;
+  const { colors } = view.theme;
+  const { failed, working, done } = agentPhase(agent);
+  const attention = agent.requiresAttention && !done;
+  const title = agent.title || "Untitled thread";
+  const selected = view.active.agent?.key === reference.key;
+  const status = failed ? "Failed" : working ? "Working" : done ? "Done" : attention ? "Needs attention" : "";
+  const brand = providerBrand(agent.provider);
+  const swipe = compact || Platform.OS !== "web";
+  const showTick = !swipe && hover;
+  const settle = () => change(reference, true, title);
+  return <>
+  <SwipeRow enabled={swipe} locked={pending} label="Settle" icon="Check"
+    tint={colors.statusSuccess} tintForeground="#fff" idle={colors.surface2} idleForeground={colors.foregroundMuted}
+    onCommit={settle}>
+    <View ref={rowRef} style={[s.line, s.chatRow, indent && s.chatRowIndent,
+      { backgroundColor: selected || hover ? colors.surface2 : "transparent" }]}>
+      {subagents.length > 0 ? <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }}
+        accessibilityLabel={subagents.length + " subagents"} onPress={() => setOpen(value => !value)}
+        onHoverIn={() => setChevronHover(true)} onHoverOut={() => setChevronHover(false)}
+        // The row already takes surface2 on hover, so the button steps up to the border tone.
+        style={[s.chatIcon, s.chevronButton, chevronHover && { backgroundColor: colors.border }]}>
+        <Icon name={open ? "ChevronDown" : "ChevronRight"} size={icon(13)}
+          color={chevronHover ? colors.foreground : colors.foregroundMuted} />
+      </Pressable> : indent && <View style={s.chatIcon} />}
+      <Pressable accessibilityRole="button" accessibilityLabel={[title, agent.provider, status].filter(Boolean).join(", ")}
+        accessibilityState={{ selected }} onPress={() => view.navigation.openAgent(reference)}
+        style={[s.line, s.grow, s.chatPress, indent && { paddingLeft: 2 }]}>
+        <Text numberOfLines={1} style={[t.subagentTitle, s.grow, {
+          color: working ? "#469fff" : failed ? colors.statusDanger : colors.foreground,
+          fontWeight: selected || done ? "600" : "400",
+        }]}>{title}</Text>
+        {attention && <Icon name="CircleDot" size={icon(10)} color={colors.accent} />}
+        {!!item.branch && <Text numberOfLines={1} style={[t.small, s.shrink, { color: colors.foregroundMuted }]}>
+          {"\u2442 " + item.branch}
+        </Text>}
+        {!showTick && <View accessibilityRole="image" accessibilityLabel={agent.provider} style={s.chatIcon}>
+          <Icon icon={brand ?? "Bot"} size={icon(13)} color={colors.foregroundMuted} />
+        </View>}
+      </Pressable>
+      {showTick && <Pressable accessibilityRole="button" accessibilityLabel={"Settle " + title} disabled={pending}
+        onPress={settle} onHoverIn={() => setSettleHover(true)} onHoverOut={() => setSettleHover(false)}
+        style={[s.chatIcon, { opacity: pending ? 0.45 : 1 }]}>
+        <Icon name="Check" size={icon(13)} color={settleHover ? colors.statusSuccess : colors.foregroundMuted} />
+      </Pressable>}
+    </View>
+  </SwipeRow>
+  {open && subagents.length > 0 && <View style={s.chatSubagents}>
+    {subagents.map(child => <SubagentRow key={child.key} reference={child} view={view} />)}
+  </View>}
+  </>;
+}
+
+/** The newest activity of a shared card's chats, as an age. */
+function SharedAge({ chats, colors }: { chats: readonly AgentRef[]; colors: Colors }) {
+  const keys = React.useMemo(() => new Set(chats.map(chat => chat.key)), [chats]);
+  const [latest] = useAgents({
+    where: agent => keys.has(agent.ref.key),
+    orderBy: (left, right) => right.lastActivityAt.localeCompare(left.lastActivityAt),
+  });
+  return latest ? <AgentAge reference={latest} colors={colors} /> : null;
+}
+
+function AgentAge({ reference, colors }: { reference: AgentRef; colors: Colors }) {
+  const { t } = useTypeScale();
+  const activity = useAgent(reference, agent => agent.lastActivityAt);
+  useNow(60000);
+  return activity ? <Text style={[t.small, { color: colors.foregroundMuted }]}>{formatAge(activity)}</Text> : null;
+}
+
+/**
  * Brings a settled or snoozed chat back to the inbox when the user starts a new draft in it. Only the
  * empty-to-non-empty transition counts, so a draft that was already there when the chat was settled
  * does not undo the settle.
@@ -253,8 +346,10 @@ function DraftReviver({ reference, revive }: { reference: AgentRef; revive: Revi
   return null;
 }
 
-const ThreadRow = React.memo(function ThreadRow({ reference, shelf, pending, change, revive, notify, view, childrenOf }: {
+const ThreadRow = React.memo(function ThreadRow({ reference, shelf, pending, change, revive, notify, view, childrenOf,
+  chatsOf, pendingKeys }: {
   reference: AgentRef; shelf: Shelf; pending: boolean; change: Change; revive: Revive; childrenOf: ChildrenOf;
+  chatsOf: ChatsOf; pendingKeys: ReadonlyMap<string, boolean>;
   notify: (message: string) => void; view: Props;
 }) {
   const agent = useAgent(reference);
@@ -264,6 +359,9 @@ const ThreadRow = React.memo(function ThreadRow({ reference, shelf, pending, cha
   return <ThreadCard reference={reference} workspace={agent.workspace} shelf={shelf} pending={pending}
     change={change} revive={revive} notify={notify} view={view} title={agent.title || "Untitled thread"}
     subagents={childrenOf.get(childrenKey(agent.workspace.key, reference.id)) ?? noChildren} provider={agent.provider}
+    chats={shelf === "inbox" || shelf === "working" ? chatsOf.get(agent.workspace.key) ?? noChildren : noChildren}
+    childrenOf={childrenOf}
+    pendingKeys={pendingKeys}
     activity={agent.lastActivityAt} failed={failed} done={done} attention={agent.requiresAttention && !done}
     snoozedUntil={typeof snoozeStored === "string" ? snoozeStored : null}
     backgroundCount={agent.backgroundWork?.count ?? 0} />;
@@ -282,8 +380,9 @@ const sheetMaxHeight = 300;
  * The chat context menu. Mounted only while open, so its sheets are not built for every row. On wide web
  * layouts sheets fly out beside the menu; elsewhere they replace it.
  */
-function ThreadMenu({ reference, workspace, item, title, settled, snoozed, pending, change, anchor, compact, colors, onClose }: {
-  reference: AgentRef; workspace: WorkspaceRef; item: PluginWorkspaceSnapshot; title: string;
+function ThreadMenu({ reference, workspace, item, title, settled, snoozed, pending, change, anchor, compact, colors, onClose,
+  workspaceOnly }: {
+  reference: AgentRef; workspace: WorkspaceRef; item: PluginWorkspaceSnapshot; title: string; workspaceOnly: boolean;
   settled: boolean; snoozed: boolean; pending: boolean; change: Change; anchor: { x: number; y: number };
   compact: boolean; colors: Colors; onClose: () => void;
 }) {
@@ -327,6 +426,8 @@ function ThreadMenu({ reference, workspace, item, title, settled, snoozed, pendi
         catch (cause) { setMenuError(errorText(cause)); }
         finally { setMenuBusy(false); }
       }} />
+    {/* A shared workspace card stands for several chats; each settles or snoozes from its own row. */}
+    {!workspaceOnly && <>
     <MenuRow colors={colors} disabled={pending || menuBusy} onHoverIn={flyoutMode ? clearSheet : undefined}
       label={snoozed ? "Wake thread" : settled ? "Restore thread" : "Settle thread"}
       onPress={() => {
@@ -339,6 +440,7 @@ function ThreadMenu({ reference, workspace, item, title, settled, snoozed, pendi
         if (flyoutMode && sheet === "snooze") { setSheet(null); return; }
         openSheet("snooze", top);
       }} />
+    </>}
     <MenuDivider colors={colors} />
     <MenuRow colors={colors} disabled={menuBusy} label="Copy path" onHoverIn={flyoutMode ? clearSheet : undefined}
       onPress={async () => {
@@ -454,9 +556,10 @@ function ThreadMenu({ reference, workspace, item, title, settled, snoozed, pendi
 const InProjectGroup = React.createContext(false);
 
 function ThreadCard({ reference, workspace, shelf, pending, change, revive, notify, view, title, provider, activity,
-  failed, done, attention, snoozedUntil, backgroundCount, subagents }: {
+  failed, done, attention, snoozedUntil, backgroundCount, subagents, chats, pendingKeys, childrenOf }: {
+  childrenOf: ChildrenOf;
   reference: AgentRef; workspace: WorkspaceRef; shelf: Shelf; pending: boolean; change: Change; revive: Revive;
-  subagents: readonly AgentRef[];
+  subagents: readonly AgentRef[]; chats: readonly AgentRef[]; pendingKeys: ReadonlyMap<string, boolean>;
   notify: (message: string) => void; view: Props;
   title: string; provider: string; activity: string; failed: boolean; done: boolean; attention: boolean;
   snoozedUntil: string | null; backgroundCount: number;
@@ -503,7 +606,12 @@ function ThreadCard({ reference, workspace, shelf, pending, change, revive, noti
   useNow(shelf === "snoozed" ? 30000 : null);
   if (!item) return null;
   const { colors } = view.theme;
-  const selected = view.active.agent?.key === reference.key;
+  // A workspace with several open chats gets one card that names them; each chat is a row below it.
+  const shared = chats.length > 1;
+  const selected = shared
+    ? view.active.agent == null && view.active.workspace?.key === workspace.key
+    : view.active.agent?.key === reference.key;
+  const heading = shared ? chats.length + " tabs in " + (item.title || item.name || item.branch || "workspace") : title;
   const working = shelf === "working";
   const settled = shelf === "settled";
   const snoozed = shelf === "snoozed";
@@ -534,7 +642,7 @@ function ThreadCard({ reference, workspace, shelf, pending, change, revive, noti
     finally { setSnoozeBusy(false); }
   };
   // Touch layouts settle, restore or wake a chat with a swipe to the left.
-  const swipe = compact || Platform.OS !== "web";
+  const swipe = (compact || Platform.OS !== "web") && !shared;
   return <>
   {compactRow && <DraftReviver reference={reference} revive={revive} />}
   <SwipeRow enabled={swipe} locked={pending || snoozeBusy} label={action} icon={actionIcon}
@@ -544,8 +652,10 @@ function ThreadCard({ reference, workspace, shelf, pending, change, revive, noti
   <View ref={cardRef} style={[s.card, grouped && s.groupedCard, {
     backgroundColor: selected || hover ? colors.surface2 : grouped ? "transparent" : colors.surface0,
   }]}>
-    <Pressable accessibilityRole="button" accessibilityLabel={[title, project, provider, status].join(", ")}
-      accessibilityState={{ selected }} onPress={() => view.navigation.openAgent(reference)}
+    <Pressable accessibilityRole="button"
+      accessibilityLabel={(shared ? [heading, project] : [title, project, provider, status]).join(", ")}
+      accessibilityState={{ selected }}
+      onPress={() => shared ? view.navigation.openWorkspace(workspace) : view.navigation.openAgent(reference)}
       onLongPress={() => { if (Platform.OS !== "web" || compact) setMenuOpen(true); }}
       style={{ paddingHorizontal: compact ? 12 : 10, paddingLeft: grouped ? 7 : compact ? 12 : 10,
         paddingVertical: compactRow ? (compact ? 8 : 5) : compact ? 10 : 8 }}>
@@ -557,21 +667,30 @@ function ThreadCard({ reference, workspace, shelf, pending, change, revive, noti
         </View>}
         {item.pinnedAt && <Icon icon={pinFilled} size={icon(11)} color={colors.foregroundMuted} />}
         {titleFirst ? <Text numberOfLines={1} style={[t.title, s.grow,
-          { color: colors.foreground, fontWeight: selected || done ? "600" : "400" }]}>{title}</Text>
+          { color: colors.foreground, fontWeight: selected || (done && !shared) ? "600" : "400" }]}>{heading}</Text>
         : compactRow ? <View style={s.grow}>
           <Text numberOfLines={1} style={[t.rowTitle, { fontWeight: selected ? "600" : "400", color: colors.foreground }]}>{title}</Text>
           <Text numberOfLines={1} style={[t.small, { color: colors.foregroundMuted }]}>{project}</Text>
         </View> : <Text numberOfLines={1} style={[t.small, s.grow, { color: colors.foregroundMuted }]}>{project}</Text>}
-        <View style={{ marginRight: hover || Platform.OS !== "web" ? 56 : 0 }}>
+        {/* The card carries its chats' time: the running timer, or the newest activity. Room for the pin. */}
+        {shared && <View style={{ marginRight: hover || Platform.OS !== "web" ? 28 : 0 }}>
+          {working ? <WorkingTime since={item.status === "running" ? item.statusEnteredAt : null} />
+            : <SharedAge chats={chats} colors={colors} />}
+        </View>}
+        {!shared && <View style={{ marginRight: hover || Platform.OS !== "web" ? 56 : 0 }}>
           {compactRow ? <Text style={[t.small, { color: colors.foregroundMuted }]}>{settled ? age : snoozeLabel}</Text> :
             <StatusIndicator failed={failed} working={working} done={done} attention={attention} age={age}
               workingSince={item.status === "running" ? item.statusEnteredAt : null} colors={colors} />}
-        </View>
+        </View>}
       </View>
       {!compactRow && <>
         {!titleFirst && <Text numberOfLines={1} style={[t.title,
-          { color: colors.foreground, fontWeight: selected || done ? "600" : "400" }]}>{title}</Text>}
-        <View style={[s.line, { minHeight: 16 }]}>
+          { color: colors.foreground, fontWeight: selected || (done && !shared) ? "600" : "400" }]}>{heading}</Text>}
+        {shared ? <View style={[s.line, { minHeight: 16, marginRight: hover || Platform.OS !== "web" ? 28 : 0 }]}>
+          {/* Each chat row names its branch, so the shared card only names the host. */}
+          <Icon name="Server" size={icon(13)} color={colors.foregroundMuted} />
+          <Text numberOfLines={1} style={[t.small, s.grow, { color: colors.foregroundMuted }]}>{host}</Text>
+        </View> : <View style={[s.line, { minHeight: 16 }]}>
           {/* The host always leads the line; inbox rows follow it with the branch or workspace. */}
           <Icon name="Server" size={icon(13)} color={colors.foregroundMuted} />
           <Text numberOfLines={1} style={[t.small, card || !hostLabel ? s.grow : s.shrink, { color: colors.foregroundMuted }]}>
@@ -589,12 +708,12 @@ function ThreadCard({ reference, workspace, shelf, pending, change, revive, noti
           <View accessibilityRole="image" accessibilityLabel={provider}>
             <Icon icon={brand ?? "Bot"} size={icon(15)} color={colors.foregroundMuted} />
           </View>
-        </View>
+        </View>}
       </>}
     </Pressable>
     {menuOpen && <ThreadMenu reference={reference} workspace={workspace} item={item} title={title}
       settled={settled} snoozed={snoozed} pending={pending} change={change} anchor={menuAnchor}
-      compact={view.layout.compact} colors={colors} onClose={() => setMenuOpen(false)} />}
+      compact={view.layout.compact} colors={colors} onClose={() => setMenuOpen(false)} workspaceOnly={shared} />}
     {(hover || Platform.OS !== "web") && <>
       <Pressable accessibilityRole="button" accessibilityLabel={(item.pinnedAt ? "Unpin " : "Pin ") + title}
         disabled={pinBusy} onPress={async () => {
@@ -606,20 +725,26 @@ function ThreadCard({ reference, workspace, shelf, pending, change, revive, noti
           }
           finally { setPinBusy(false); }
         }}
-        style={[s.action, s.actionPin, { opacity: pinBusy ? 0.45 : 1 }]}>
+        style={[s.action, !shared && s.actionPin, { opacity: pinBusy ? 0.45 : 1 }]}>
         <Icon icon={item.pinnedAt ? pinFilled : "Pin"} size={14} color={colors.foregroundMuted} />
       </Pressable>
-      <Pressable accessibilityRole="button" accessibilityLabel={action + " " + title}
+      {!shared && <Pressable accessibilityRole="button" accessibilityLabel={action + " " + title}
         disabled={pending || snoozeBusy} onPress={() => { void runAction(); }}
         onHoverIn={() => setActionHover(true)} onHoverOut={() => setActionHover(false)}
         style={[s.action, { opacity: pending || snoozeBusy ? 0.45 : 1 }]}>
         <Icon name={actionIcon} size={14}
           color={!actionHover ? colors.foregroundMuted : snoozed || settled ? colors.foreground : colors.statusSuccess} />
-      </Pressable>
+      </Pressable>}
     </>}
   </View>
   </SwipeRow>
-    {subagentsOpen && (subagents.length > 0 || backgroundCount > 0) && <View style={s.subagents}>
+    {shared && <View style={s.chats}>
+      {chats.map(chat => <WorkspaceChatRow key={chat.key} reference={chat} item={item} view={view}
+        subagents={childrenOf.get(childrenKey(workspace.key, chat.id)) ?? noChildren}
+        indent={chats.some(other => childrenOf.has(childrenKey(workspace.key, other.id)))}
+        pending={pendingKeys.has(chat.key)} change={change} />)}
+    </View>}
+    {!shared && subagentsOpen && (subagents.length > 0 || backgroundCount > 0) && <View style={s.subagents}>
       {subagents.map(child => <SubagentRow key={child.key} reference={child} view={view} />)}
       {backgroundItems.map(task => <Pressable key={task.id} accessibilityRole="button"
         accessibilityLabel={(task.description ?? task.command ?? task.kind) + ", running"}
@@ -810,8 +935,26 @@ function InboxBody(view: Props) {
     const parent = parentIdOf(agent);
     return parent !== null && listedWorkspace.get(parent) === agent.workspace.key;
   };
+  // Open chats of one workspace share a card, as tabs of that workspace. The oldest chat holds the card's
+  // place in the list; settled and snoozed chats keep rows of their own.
+  const openChat = (agent: PluginAgentSnapshot) => listed(agent) && !underParent(agent)
+    && !isSnoozed(agent.metadata?.[snoozedUntilKey]) && !isSettled(agent.ref.key, agent.metadata?.[settledKey]);
+  const workspaceChats = useAgents({
+    where: openChat,
+    orderBy: (left, right) => right.createdAt.localeCompare(left.createdAt),
+    groupBy: agent => agent.workspace.key,
+  });
+  const chatsOf: ChatsOf = React.useMemo(() => new Map(workspaceChats
+    .filter(group => group.items.length > 1).map(group => [group.key, group.items])), [workspaceChats]);
+  const followers = React.useMemo(() => new Set([...chatsOf.values()]
+    .flatMap(chats => chats.slice(0, -1).map(chat => chat.key))), [chatsOf]);
+  // A shared card moves to Working while any of its chats runs.
+  const workingGroups = useAgents({
+    where: agent => openChat(agent) && agentPhase(agent).working, groupBy: agent => agent.workspace.key,
+  });
+  const workingWorkspaces = React.useMemo(() => new Set(workingGroups.map(group => group.key)), [workingGroups]);
   const shelves = useAgents({
-    where: agent => listed(agent) && !underParent(agent),
+    where: agent => listed(agent) && !underParent(agent) && !followers.has(agent.ref.key),
     orderBy: (left, right) => {
       const leftSettled = isSettled(left.ref.key, left.metadata?.[settledKey]);
       const rightSettled = isSettled(right.ref.key, right.metadata?.[settledKey]);
@@ -826,7 +969,7 @@ function InboxBody(view: Props) {
       if (isSettled(agent.ref.key, agent.metadata?.[settledKey])) {
         return "settled";
       }
-      if (agentPhase(agent).working) return "working";
+      if (agentPhase(agent).working || workingWorkspaces.has(agent.workspace.key)) return "working";
       return "inbox:" + (projectByWorkspace.get(agent.workspace.key) ?? "");
     },
   });
@@ -864,7 +1007,8 @@ function InboxBody(view: Props) {
   const snoozedCount = shelves.find(group => group.key === "snoozed")?.items.length ?? 0;
   const renderChat = (reference: AgentRef, shelf: Shelf) =>
     <ThreadRow key={reference.key} reference={reference} shelf={shelf} pending={pending.has(reference.key)}
-      change={change} revive={revive} notify={setError} view={view} childrenOf={childrenOf} />;
+      change={change} revive={revive} notify={setError} view={view} childrenOf={childrenOf}
+      chatsOf={chatsOf} pendingKeys={pending} />;
   const rows = (shelf: "inbox" | "working" | "snoozed") => shelves.find(group => group.key === shelf)?.items.map(reference =>
     renderChat(reference, shelf));
   const inboxGroups = shelves
@@ -1026,6 +1170,13 @@ const s = StyleSheet.create({
   action: { position: "absolute", right: 2, top: 2, width: 30, height: 30, alignItems: "center", justifyContent: "center" },
   actionPin: { right: 32 },
   chip: { flexDirection: "row", alignItems: "center", gap: 3, borderRadius: 999, paddingHorizontal: 5, minHeight: 16 },
+  chats: { paddingLeft: 14, paddingRight: 2, paddingBottom: 2 },
+  chatRow: { paddingRight: 6, marginVertical: 1, borderRadius: 6 },
+  chatPress: { minHeight: 26, paddingLeft: 10, paddingVertical: 3 },
+  chatRowIndent: { paddingLeft: 2 },
+  chatSubagents: { paddingLeft: 18 },
+  chatIcon: { width: 20, height: 20, alignItems: "center", justifyContent: "center" },
+  chevronButton: { borderRadius: 5 },
   subagents: { paddingLeft: 22, paddingRight: 4, paddingVertical: 2 },
   subagentRow: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 26, paddingHorizontal: 10,
     paddingVertical: 4, marginVertical: 1, borderRadius: 6 },
