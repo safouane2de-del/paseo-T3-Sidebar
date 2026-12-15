@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Animated, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import {
   useAgent, useAgents, useComposers, useHosts, usePaseo, useProject, useProjects, useWorkspace, useWorkspaces,
   type AgentRef, type PluginClientContext, type PluginSidebarViewProps, type ProjectRef, type WorkspaceRef,
@@ -13,7 +13,7 @@ import { projectBadgeColors } from "./client/project-color";
 import { pinFilled } from "./client/pin-icon";
 import { providerIcons } from "./client/provider-icons";
 import { SwipeRow } from "./client/swipe-row";
-import { Collapse, useLingering } from "./client/collapse";
+import { Collapse, useListFade } from "./client/collapse";
 import { TypeScaleContext, typeScaleFor, useTypeScale } from "./client/typography";
 
 const settledKey = "thread-inbox.settled";
@@ -881,14 +881,8 @@ function InboxBody(view: Props) {
   // Shelf drawers take at most this share of the panel; a number, since they sit inside animated folds.
   const [panelHeight, setPanelHeight] = React.useState(0);
   const drawer = { flexGrow: 0, maxHeight: panelHeight > 0 ? panelHeight * 0.4 : 320 };
-  // Compact layouts list settled chats as entries of their own, so each folds by itself. They stay listed
-  // while folding shut, and fold open only when the shelf was just opened, not when scrolled into view.
-  const settledListed = useLingering(settledOpen);
-  const settledOpenedAt = React.useRef(0);
-  const toggleSettled = () => setSettledOpen(open => {
-    if (!open) settledOpenedAt.current = Date.now();
-    return !open;
-  });
+  // Compact layouts list settled chats as entries of their own, so they fade together instead of folding.
+  const settledFade = useListFade(settledOpen);
   // Re-evaluates shelf grouping so expired snoozes move back to the inbox.
   useNow(30000);
   const [error, setError] = React.useState("");
@@ -1078,10 +1072,10 @@ function InboxBody(view: Props) {
     }
     compactSticky.push(compactSections.length);
     pushNode(<ShelfButton key="settled" label="Settled" count={settledCount} open={settledOpen}
-      toggle={toggleSettled} view={view} />);
-    if (settledListed) {
+      toggle={() => setSettledOpen(open => !open)} view={view} />);
+    if (settledFade.listed) {
       for (const reference of settledChats) compactSections.push({ key: reference.key, settled: reference });
-      if (settledCount === 0) pushNode(<Collapse key="settled-empty" open={settledOpen}>{settledEmpty}</Collapse>);
+      if (settledCount === 0) pushNode(<Animated.View key="settled-empty" style={settledFade.style}>{settledEmpty}</Animated.View>);
     }
     if (snoozedCount > 0) {
       compactSticky.push(compactSections.length);
@@ -1148,13 +1142,11 @@ function InboxBody(view: Props) {
         </Text>}
       </ScrollView>
     </View>}
-    {view.layout.compact ? <FlatList style={s.grow} data={compactSections} stickyHeaderIndices={compactSticky}
+    {view.layout.compact ? <FlatList style={s.grow} data={compactSections} windowSize={7} stickyHeaderIndices={compactSticky}
         contentContainerStyle={s.list} keyboardShouldPersistTaps="handled" extraData={renderChat}
         keyExtractor={entry => entry.key}
         renderItem={({ item: entry }) => "settled" in entry
-          ? <Collapse open={settledOpen} appear={Date.now() - settledOpenedAt.current < 300}>
-            {renderChat(entry.settled, "settled")}
-          </Collapse>
+          ? <Animated.View style={settledFade.style}>{renderChat(entry.settled, "settled")}</Animated.View>
           : <>{entry.node}</>} />
     : <>
       <ScrollView style={s.grow} contentContainerStyle={s.list} keyboardShouldPersistTaps="handled">
@@ -1171,7 +1163,7 @@ function InboxBody(view: Props) {
           <ScrollView style={drawer} contentContainerStyle={s.list}>{rows("working")}</ScrollView>
         </Collapse>
       </>}
-      <ShelfButton label="Settled" count={settledCount} open={settledOpen} toggle={toggleSettled} view={view} />
+      <ShelfButton label="Settled" count={settledCount} open={settledOpen} toggle={() => setSettledOpen(open => !open)} view={view} />
       <Collapse open={settledOpen}>
       <FlatList style={drawer} contentContainerStyle={s.list} keyboardShouldPersistTaps="handled"
         data={settledChats} keyExtractor={reference => reference.key} extraData={renderChat}

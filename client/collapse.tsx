@@ -1,28 +1,24 @@
 import * as React from "react";
-import { Animated, Easing, View, type StyleProp, type ViewStyle } from "react-native";
+import { Animated, Easing, Platform, View, type StyleProp, type ViewStyle } from "react-native";
 
 /** How long a section takes to open or close. */
-export const collapseDuration = 200;
+const collapseDuration = 200;
 
 /**
  * Folds its children open and closed by animating its height between zero and the children's own height,
  * fading them with it. Closed children unmount once the fold finishes. Between folds the height is left to
  * layout, so content that grows or shrinks while open is not clipped.
- *
- * `appear` folds the children open on mount instead of showing them at once.
  */
-export function Collapse({ open, appear = false, style, children }: {
-  open: boolean; appear?: boolean; style?: StyleProp<ViewStyle>; children: React.ReactNode;
+export function Collapse({ open, style, children }: {
+  open: boolean; style?: StyleProp<ViewStyle>; children: React.ReactNode;
 }) {
   const [rendered, setRendered] = React.useState(open);
-  const [animating, setAnimating] = React.useState(open && appear);
+  const [animating, setAnimating] = React.useState(false);
   const [height, setHeight] = React.useState<number | null>(null);
-  const progress = React.useRef(new Animated.Value(open && !appear ? 1 : 0)).current;
+  const progress = React.useRef(new Animated.Value(open ? 1 : 0)).current;
   const mounted = React.useRef(false);
   React.useEffect(() => {
-    const first = !mounted.current;
-    mounted.current = true;
-    if (first && !(open && appear)) return;
+    if (!mounted.current) { mounted.current = true; return; }
     if (open) setRendered(true);
     setAnimating(true);
     const animation = Animated.timing(progress, {
@@ -34,7 +30,7 @@ export function Collapse({ open, appear = false, style, children }: {
       if (!open) setRendered(false);
     });
     return () => animation.stop();
-  }, [open, appear, progress]);
+  }, [open, progress]);
   if (!rendered) return null;
   return <Animated.View style={[style, { opacity: progress }, animating && {
     overflow: "hidden",
@@ -45,13 +41,29 @@ export function Collapse({ open, appear = false, style, children }: {
   </Animated.View>;
 }
 
-/** True while `open` is, and for one fold after it turns false, so closing content can animate out. */
-export function useLingering(open: boolean) {
+/**
+ * Shows and hides the rows of a virtualized list together. Folding each row's height would lay the whole list
+ * out again for every mounted row on every frame, so the rows share one fade and lift instead, which skips
+ * layout and runs off the JS thread on iOS and Android. Put `style` on an `Animated.View` around each row and
+ * list the rows while `listed` is true; it stays true until they have faded out.
+ */
+export function useListFade(open: boolean) {
   const [lingering, setLingering] = React.useState(open);
+  const progress = React.useRef(new Animated.Value(open ? 1 : 0)).current;
+  const mounted = React.useRef(false);
   React.useEffect(() => {
-    if (open) { setLingering(true); return; }
-    const timer = setTimeout(() => setLingering(false), collapseDuration + 50);
-    return () => clearTimeout(timer);
-  }, [open]);
-  return open || lingering;
+    if (!mounted.current) { mounted.current = true; return; }
+    if (open) setLingering(true);
+    const animation = Animated.timing(progress, {
+      toValue: open ? 1 : 0, duration: open ? collapseDuration : 140, easing: Easing.out(Easing.cubic),
+      useNativeDriver: Platform.OS !== "web",
+    });
+    animation.start(({ finished }) => { if (finished && !open) setLingering(false); });
+    return () => animation.stop();
+  }, [open, progress]);
+  const style = React.useMemo(() => ({
+    opacity: progress,
+    transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [-8, 0] }) }],
+  }), [progress]);
+  return { listed: open || lingering, style };
 }
