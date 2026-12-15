@@ -685,9 +685,9 @@ function ThreadCard({ reference, workspace, shelf, pending, change, revive, noti
   const actionsShown = hover && !compact && Platform.OS === "web";
   const titleHeight = compactRow ? (compact ? 20 : 18) : compact ? 22 : 20;
   const paddingVertical = compactRow ? (compact ? 8 : 5) : compact ? 10 : 8;
-  const foldable = !shared && !compactRow && subagents.length > 0;
+  const foldable = !shared && subagents.length > 0;
   // Cut off from the end when space is short: the branch goes first, the project last.
-  const details = (compactRow ? [project] : [!grouped && project, host, !shared && item.branch]).filter(Boolean).join(" \u00b7 ");
+  const details = [!grouped && project, host, !shared && item.branch].filter(Boolean).join(" \u00b7 ");
   return <>
   {compactRow && <DraftReviver reference={reference} revive={revive} />}
   <SwipeRow enabled={swipe} locked={pending || snoozeBusy} label={action} icon={actionIcon}
@@ -721,8 +721,8 @@ function ThreadCard({ reference, workspace, shelf, pending, change, revive, noti
             : working ? <WorkingTime since={item.status === "running" ? item.statusEnteredAt : null} />
             : <SharedAge chats={chats} colors={colors} />}
         </View>
-        <View style={[s.line, compactRow && { minHeight: 0 }]}>
-          {!compactRow && !shared && <AgentIcon provider={provider} colors={colors} />}
+        <View style={[s.line, compactRow && !compact && { minHeight: 16 }]}>
+          {!shared && <AgentIcon provider={provider} colors={colors} />}
           <Text numberOfLines={1} style={[t.small, s.grow, { color: colors.foregroundMuted }]}>{details}</Text>
           {foldable && <FoldChevron count={subagents.length} open={subagentsOpen}
             toggle={() => setSubagentsOpen(open => !open)} colors={colors} />}
