@@ -1,6 +1,6 @@
 # T3-Sidebar
 
-<img src="assets/sidebar.png" alt="T3-Sidebar with private chat details covered" width="400">
+<img src="assets/sidebar.png" alt="T3-Sidebar on a phone, with a chat being swiped to settle it and private details covered" width="400">
 
 A sidebar for Paseo with chat search, project filtering, and shelves for working, settled and snoozed chats.
 
