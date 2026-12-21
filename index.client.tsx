@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, AppState, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import {
   useAgent, useAgents, useHosts, usePaseo, useProject, useProjects, useWorkspace, useWorkspaces,
   type AgentRef, type PluginClientContext, type PluginSidebarViewProps, type ProjectRef, type WorkspaceRef,
@@ -8,12 +8,14 @@ import { Icon, copyText } from "@getpaseo/plugin/client/ui";
 import { dockNavigation, openAddProject, openNewChat, closeSidebar, navigateHistory } from "./client/web";
 import { paseoLogo } from "./client/paseo-logo";
 import { providerIcons } from "./client/provider-icons";
+import { localDateTime, parseFutureLocalDateTime, snoozeDeadline, snoozeKey, snoozeState, tomorrowAtNine } from "./client/snooze";
 
 const settledKey = "thread-inbox.settled";
 type Props = PluginSidebarViewProps;
 type Colors = Props["theme"]["colors"];
-type Shelf = "inbox" | "working" | "settled";
+type Shelf = "inbox" | "working" | "settled" | "snoozed";
 type Change = (reference: AgentRef, settled: boolean, title: string) => void;
+type SetSnooze = (reference: AgentRef, until: number | null, title: string) => Promise<boolean>;
 
 function WorkingTime({ since }: { since: string | null }) {
   const [mounted] = React.useState(Date.now);
@@ -31,21 +33,21 @@ function WorkingTime({ since }: { since: string | null }) {
   </View>;
 }
 
-function ThreadRow({ reference, shelf, pending, change, view }: {
-  reference: AgentRef; shelf: Shelf; pending: boolean; change: Change; view: Props;
+function ThreadRow({ reference, shelf, pending, change, setSnooze, view }: {
+  reference: AgentRef; shelf: Shelf; pending: boolean; change: Change; setSnooze: SetSnooze; view: Props;
 }) {
   const agent = useAgent(reference);
   if (!agent) return null;
   const failed = agent.status === "error" || agent.attentionReason === "error";
   const done = agent.status === "idle" && agent.attentionReason === "finished";
   return <ThreadCard reference={reference} workspace={agent.workspace} shelf={shelf} pending={pending}
-    change={change} view={view} title={agent.title || "Untitled thread"} provider={agent.provider}
+    change={change} setSnooze={setSnooze} view={view} until={snoozeDeadline(agent.metadata?.[snoozeKey])} title={agent.title || "Untitled thread"} provider={agent.provider}
     activity={agent.lastActivityAt} failed={failed} done={done} attention={agent.requiresAttention && !done} />;
 }
 
-function ThreadCard({ reference, workspace, shelf, pending, change, view, title, provider, activity,
+function ThreadCard({ reference, workspace, shelf, pending, change, setSnooze, view, until, title, provider, activity,
   failed, done, attention }: {
-  reference: AgentRef; workspace: WorkspaceRef; shelf: Shelf; pending: boolean; change: Change; view: Props;
+  reference: AgentRef; workspace: WorkspaceRef; shelf: Shelf; pending: boolean; change: Change; setSnooze: SetSnooze; view: Props; until: number | null;
   title: string; provider: string; activity: string; failed: boolean; done: boolean; attention: boolean;
 }) {
   const item = useWorkspace(workspace);
@@ -55,7 +57,7 @@ function ThreadCard({ reference, workspace, shelf, pending, change, view, title,
   const [menuPosition, setMenuPosition] = React.useState({ left: 8, top: 8 });
   const cardRef = React.useRef<any>(null);
   const [menuError, setMenuError] = React.useState("");
-  const [menuPage, setMenuPage] = React.useState<"main" | "rename" | "labels" | "archive">("main");
+  const [menuPage, setMenuPage] = React.useState<"main" | "rename" | "labels" | "archive" | "snooze">("main");
   const [editValue, setEditValue] = React.useState("");
   const [menuBusy, setMenuBusy] = React.useState(false);
   const paseo = usePaseo();
@@ -81,21 +83,36 @@ function ThreadCard({ reference, workspace, shelf, pending, change, view, title,
   const selected = view.active.agent?.key === reference.key;
   const working = shelf === "working";
   const settled = shelf === "settled";
-  const card = !settled && (working || done);
+  const snoozed = shelf === "snoozed";
+  const due = !settled && until !== null && !snoozed;
+  const compact = view.layout.compact || Platform.OS !== "web";
+  const card = !settled && !snoozed && (working || done);
   const brand = providerIcons[provider === "claude-code" ? "claude" : provider];
   const minutes = Math.max(0, Math.floor((Date.now() - Date.parse(activity)) / 60000));
   const age = !Number.isFinite(minutes) ? "" : minutes < 1 ? "now" : minutes < 60 ? minutes + "m" :
     minutes < 1440 ? Math.floor(minutes / 60) + "h" : Math.floor(minutes / 1440) + "d";
-  const status = settled ? "Settled" : failed ? "Failed" : working ? "Working" : done ? "Done" : attention ? "Needs attention" : age;
+  const status = settled ? "Settled" : snoozed ? "Snoozed" : due ? "Reminder due" : failed ? "Failed" : working ? "Working" : done ? "Done" : attention ? "Needs attention" : age;
   const project = item.projectDisplayName;
   const host = hosts.find(entry => entry.serverId === reference.hostId)?.label ?? item.name;
-  const action = settled ? "Restore" : "Settle";
+  const action = settled ? "Restore" : snoozed ? "Wake now" : due ? "Dismiss reminder" : "Settle";
+  const openMenu = () => { setMenuError(""); setMenuPage("main"); setMenuOpen(true); };
+  const saveSnooze = async (value: number | null) => {
+    if (menuBusy || pending) return;
+    setMenuBusy(true);
+    setMenuError("");
+    try {
+      if (await setSnooze(reference, value, title)) setMenuOpen(false);
+      else setMenuError("Could not update the reminder. Try again.");
+    } finally { setMenuBusy(false); }
+  };
   return <View ref={cardRef} style={[s.card, { backgroundColor: card || selected || hover ? colors.surface2 : colors.surface0 }]}>
     <Pressable accessibilityRole="button" accessibilityLabel={[title, project, provider, status].join(", ")}
       accessibilityState={{ selected }} onPress={() => view.navigation.openAgent(reference)}
-      onLongPress={() => { if (Platform.OS !== "web") { setMenuError(""); setMenuPage("main"); setMenuOpen(true); } }}
+      accessibilityActions={compact ? [{ name: "showActions", label: "Show thread actions" }] : undefined}
+      onAccessibilityAction={event => { if (event.nativeEvent.actionName === "showActions") openMenu(); }}
+      onLongPress={compact ? openMenu : undefined}
       onHoverIn={() => setHover(true)} onHoverOut={() => setHover(false)}
-      style={{ paddingHorizontal: 10, paddingVertical: settled ? 5 : 8 }}>
+      style={{ paddingHorizontal: 10, paddingVertical: settled && !compact ? 5 : 8, minHeight: compact ? 48 : undefined }}>
       <View style={s.line}>
         {settled || card ? <View style={[s.initials, { backgroundColor: settled ? colors.surface2 : "#38232c" }]}>
           <Text style={{ fontSize: 9, fontWeight: "700", color: settled ? colors.foregroundMuted : "#ff708c" }}>
@@ -106,9 +123,11 @@ function ThreadCard({ reference, workspace, shelf, pending, change, view, title,
           <Text numberOfLines={1} style={{ fontSize: 13, fontWeight: selected ? "600" : "400", color: colors.foreground }}>{title}</Text>
           <Text numberOfLines={1} style={[s.small, { color: colors.foregroundMuted }]}>{project}</Text>
         </View> : <Text numberOfLines={1} style={[s.small, s.grow, { color: colors.foregroundMuted }]}>{project}</Text>}
-        <View style={{ marginRight: 25 }}>
+        <View style={{ marginRight: compact ? 45 : 25 }}>
           {settled ? <Text style={[s.small, { color: colors.foregroundMuted }]}>{age}</Text> :
-            failed ? <Icon name="CircleX" size={14} color={colors.statusDanger} /> :
+            snoozed || due ? <Text style={[s.statusLabel, { color: colors.accent }]}>
+              {snoozed && until !== null ? localDateTime(new Date(until)) : "Reminder due"}
+            </Text> : failed ? <Icon name="CircleX" size={14} color={colors.statusDanger} /> :
             working ? <WorkingTime since={item.status === "running" ? item.statusEnteredAt : null} /> :
             done ? <View style={s.status}>
               <Icon name="CircleCheck" size={14} color={colors.statusSuccess} />
@@ -132,14 +151,29 @@ function ThreadCard({ reference, workspace, shelf, pending, change, view, title,
       </>}
     </Pressable>
     <Modal transparent visible={menuOpen} animationType="fade" onRequestClose={() => setMenuOpen(false)}>
-      <View style={s.menuBackdrop}>
+      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={s.menuBackdrop}>
+        {compact && <View style={s.menuShade} pointerEvents="none" />}
         <Pressable accessibilityRole="button" accessibilityLabel="Close chat menu" onPress={() => setMenuOpen(false)} style={s.menuDismiss} />
-        <View accessibilityViewIsModal style={[s.menu, Platform.OS === "web" ? { position: "absolute", left: menuPosition.left, top: menuPosition.top } : null, { backgroundColor: colors.surface2, borderColor: colors.border }]}>
+        <View accessibilityViewIsModal style={[s.menu, compact && s.compactMenu, !compact && menuPage === "snooze" && s.desktopSnoozeMenu, !compact ? { position: "absolute", left: menuPosition.left, top: menuPosition.top } : null, { backgroundColor: colors.surface2, borderColor: colors.border }]}>
+          <ScrollView keyboardShouldPersistTaps="handled" bounces={false}>
           {menuPage === "main" && <>
             <Pressable accessibilityRole="button" style={s.menuItem} disabled={pending}
               onPress={() => { setMenuOpen(false); change(reference, !settled, title); }}>
               <Text style={{ color: colors.foreground }}>{settled ? "Restore thread" : "Settle thread"}</Text>
             </Pressable>
+            {!settled && <>
+              <Pressable accessibilityRole="button" style={[s.menuItem, compact && s.touch]} disabled={pending || menuBusy}
+                onPress={() => {
+                  setEditValue(localDateTime(new Date(Math.max(until ?? 0, Date.now() + 60 * 60 * 1000))));
+                  setMenuError(""); setMenuPage("snooze");
+                }}>
+                <Text style={{ color: colors.foreground }}>{until === null ? "Snooze thread" : "Reschedule reminder"}</Text>
+              </Pressable>
+              {until !== null && <Pressable accessibilityRole="button" style={[s.menuItem, compact && s.touch]}
+                disabled={pending || menuBusy} onPress={() => void saveSnooze(null)}>
+                <Text style={{ color: colors.foreground }}>{snoozed ? "Wake now" : "Dismiss reminder"}</Text>
+              </Pressable>}
+            </>}
             <Pressable accessibilityRole="button" style={s.menuItem} disabled={menuBusy} onPress={async () => {
               setMenuBusy(true); setMenuError("");
               try { await copyText(item.directory); setMenuOpen(false); }
@@ -161,6 +195,27 @@ function ThreadCard({ reference, workspace, shelf, pending, change, view, title,
             <Pressable accessibilityRole="button" style={s.menuItem} onPress={() => {
               setMenuError(""); setMenuPage("archive");
             }}><Text style={{ color: colors.foreground }}>Archive workspace</Text></Pressable>
+          </>}
+          {menuPage === "snooze" && <>
+            <Text style={[s.menuHeading, { color: colors.foregroundMuted }]}>Remind me</Text>
+            {["In 1 hour", "In 3 hours", "Tomorrow at 9:00"].map((label, index) =>
+              <Pressable key={label} accessibilityRole="button" style={[s.menuItem, compact && s.touch]}
+                disabled={menuBusy || pending} onPress={() => {
+                  const now = Date.now();
+                  void saveSnooze(index === 2 ? tomorrowAtNine(now) : now + (index === 0 ? 1 : 3) * 3600000);
+                }}>
+                <Text style={{ color: colors.foreground }}>{label}</Text>
+              </Pressable>)}
+            <Text style={[s.message, { color: colors.foregroundMuted }]}>Custom date and time (local)</Text>
+            <TextInput accessibilityLabel="Reminder date and time" placeholder="YYYY-MM-DD HH:mm"
+              placeholderTextColor={colors.foregroundMuted} value={editValue} onChangeText={setEditValue}
+              autoCorrect={false} autoCapitalize="none" style={[s.menuInput, { color: colors.foreground, borderColor: colors.border }]} />
+            <Pressable accessibilityRole="button" style={[s.menuItem, compact && s.touch]} disabled={menuBusy || pending}
+              onPress={() => {
+                const value = parseFutureLocalDateTime(editValue, Date.now());
+                if (value === null) { setMenuError("Enter a future time as YYYY-MM-DD HH:mm."); return; }
+                void saveSnooze(value);
+              }}><Text style={{ color: colors.foreground }}>Save reminder</Text></Pressable>
           </>}
           {menuPage === "rename" && <>
             <Text style={[s.message, { color: colors.foregroundMuted }]}>Workspace name</Text>
@@ -205,14 +260,18 @@ function ThreadCard({ reference, workspace, shelf, pending, change, view, title,
           <Pressable accessibilityRole="button" style={s.menuItem} onPress={() => setMenuOpen(false)}>
             <Text style={{ color: colors.foregroundMuted }}>Cancel</Text>
           </Pressable>
+          </ScrollView>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
     <Pressable accessibilityRole="button" accessibilityLabel={action + " " + title}
       onHoverIn={() => setHover(true)} onHoverOut={() => setHover(false)}
-      disabled={pending} onPress={() => change(reference, !settled, title)}
-      style={[s.action, { opacity: pending ? 0.45 : 1 }]}>
-      <Icon name={settled ? "Undo2" : "Check"} size={14} color={colors.foregroundMuted} />
+      disabled={pending} onPress={() => {
+        if (snoozed || due) void setSnooze(reference, null, title);
+        else change(reference, !settled, title);
+      }}
+      style={[s.action, compact && s.touchAction, { opacity: pending ? 0.45 : 1 }]}>
+      <Icon name={settled || snoozed ? "Undo2" : "Check"} size={14} color={colors.foregroundMuted} />
     </Pressable>
   </View>;
 }
@@ -223,7 +282,7 @@ function ProjectChoice({ project, selected, colors, pick }: {
   const item = useProject(project);
   if (!item) return null;
   return <Pressable accessibilityRole="button" accessibilityState={{ selected }}
-    onPress={() => pick(item.displayName)} style={[s.projectRow, selected && { backgroundColor: colors.surface2 }]}>
+    onPress={() => pick(item.displayName)} style={[s.projectRow, Platform.OS !== "web" && s.touch, selected && { backgroundColor: colors.surface2 }]}>
     <Icon name={selected ? "FolderCheck" : "Folder"} size={15} color={colors.foregroundMuted} />
     <Text numberOfLines={1} style={[s.projectLabel, { color: colors.foreground }]}>{item.displayName}</Text>
   </Pressable>;
@@ -243,7 +302,7 @@ function SettledProject({ project, chats, renderChat, colors, searching }: {
   return <View>
     <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }}
       accessibilityLabel={item.displayName + ", " + chats.length + " settled chats"}
-      onPress={() => setExpanded(!open)} style={s.projectRow}>
+      onPress={() => setExpanded(!open)} style={[s.projectRow, Platform.OS !== "web" && s.touch]}>
       <Icon name="Folder" size={14} color={colors.foregroundMuted} />
       <Text numberOfLines={1} style={[s.projectLabel, { color: colors.foreground }]}>{item.displayName}</Text>
       <Text style={[s.small, { color: colors.foregroundMuted }]}>{chats.length}</Text>
@@ -273,7 +332,8 @@ function ShelfButton({ label, count, open, toggle, view }: {
 
 function Inbox(view: Props) {
   const { colors } = view.theme;
-  React.useEffect(dockNavigation, []);
+  const compact = view.layout.compact || Platform.OS !== "web";
+  React.useEffect(() => { if (!compact) return dockNavigation(); }, [compact]);
   const paseo = usePaseo();
   const [scope, setScope] = React.useState<{ key: string; name: string } | null>(null);
   const [search, setSearch] = React.useState("");
@@ -282,6 +342,9 @@ function Inbox(view: Props) {
   const [projectSearch, setProjectSearch] = React.useState("");
   const [workingOpen, setWorkingOpen] = React.useState(true);
   const [settledOpen, setSettledOpen] = React.useState(true);
+  const [snoozedOpen, setSnoozedOpen] = React.useState(false);
+  const [now, setNow] = React.useState(Date.now);
+  const [snoozePending, setSnoozePending] = React.useState<ReadonlySet<string>>(new Set());
   const [error, setError] = React.useState("");
   const [pending, setPending] = React.useState<ReadonlyMap<string, boolean>>(new Map());
   const locks = React.useRef(new Set<string>());
@@ -317,10 +380,32 @@ function Inbox(view: Props) {
       if (isSettled(agent.ref.key, agent.metadata?.[settledKey])) {
         return "settled:" + (projectByWorkspace.get(agent.workspace.key) ?? "");
       }
+      const reminder = snoozeState(agent.metadata?.[snoozeKey], now);
+      if (reminder === "snoozed") return "snoozed";
+      if (reminder === "due") return "due";
       if (agent.attentionReason !== "error" && (agent.status === "running" || agent.status === "initializing")) return "working";
       return "inbox";
     },
   });
+
+  const scheduled = useAgents({
+    where: agent => !agent.background && agent.metadata?.[settledKey] !== true &&
+      snoozeState(agent.metadata?.[snoozeKey], now) === "snoozed",
+    groupBy: agent => String(agent.metadata?.[snoozeKey]),
+  });
+  const nextWake = scheduled.reduce((next, group) => Math.min(next, Number(group.key)), Infinity);
+  React.useEffect(() => {
+    if (!Number.isFinite(nextWake)) return;
+    const delay = Math.min(2147483647, Math.max(0, nextWake - Date.now()));
+    const timeout = setTimeout(() => setNow(Date.now()), delay);
+    return () => clearTimeout(timeout);
+  }, [nextWake, now]);
+  React.useEffect(() => {
+    const listener = AppState.addEventListener("change", state => {
+      if (state === "active") setNow(Date.now());
+    });
+    return () => listener.remove();
+  }, []);
 
   function closePicker() {
     setPicker(false);
@@ -333,7 +418,7 @@ function Inbox(view: Props) {
     setPending(previous => new Map(previous).set(agent.key, settled));
     setError("");
     try {
-      await paseo.agents.ref(agent).setMetadata({ [settledKey]: settled || null });
+      await paseo.agents.ref(agent).setMetadata(settled ? { [settledKey]: true, [snoozeKey]: null } : { [settledKey]: null });
     } catch (cause) {
       setError("Could not " + (settled ? "settle " : "restore ") + title + ". " +
         (cause instanceof Error ? cause.message : String(cause)));
@@ -347,7 +432,29 @@ function Inbox(view: Props) {
     }
   };
 
-  const workingCount = shelves.find(group => group.key === "working")?.items.length ?? 0;
+  const setSnooze: SetSnooze = async (agent, until, title) => {
+    if (locks.current.has(agent.key)) return false;
+    locks.current.add(agent.key);
+    setSnoozePending(old => new Set(old).add(agent.key));
+    setError("");
+    try {
+      await paseo.agents.ref(agent).setMetadata({ [snoozeKey]: until });
+      setNow(Date.now());
+      if (until !== null) setSnoozedOpen(true);
+      return true;
+    } catch (cause) {
+      setError("Could not update reminder for " + title + ". " +
+        (cause instanceof Error ? cause.message : String(cause)));
+      return false;
+    } finally {
+      locks.current.delete(agent.key);
+      setSnoozePending(old => { const next = new Set(old); next.delete(agent.key); return next; });
+    }
+  };
+
+  const workingCount = shelves.filter(group => group.key === "working" || group.key === "due").reduce((sum, group) => sum + group.items.length, 0);
+  const dueCount = shelves.find(group => group.key === "due")?.items.length ?? 0;
+  const snoozedCount = shelves.find(group => group.key === "snoozed")?.items.length ?? 0;
   const settledGroups = shelves.filter(group => group.key.startsWith("settled:"));
   const settledCount = settledGroups.reduce((total, group) => total + group.items.length, 0);
   const chatsByProject = new Map(settledGroups.map(group => [group.key.slice("settled:".length), group.items]));
@@ -355,12 +462,12 @@ function Inbox(view: Props) {
   const otherSettledChats = settledGroups.flatMap(group =>
     projectKeys.has(group.key.slice("settled:".length)) ? [] : group.items);
   const renderChat = (reference: AgentRef, shelf: Shelf) =>
-    <ThreadRow key={reference.key} reference={reference} shelf={shelf} pending={pending.has(reference.key)} change={change} view={view} />;
-  const rows = (shelf: "inbox" | "working") => shelves.find(group => group.key === shelf)?.items.map(reference =>
-    renderChat(reference, shelf));
+    <ThreadRow key={reference.key} reference={reference} shelf={shelf} pending={pending.has(reference.key) || snoozePending.has(reference.key)} change={change} setSnooze={setSnooze} view={view} />;
+  const rows = (shelf: "inbox" | "working" | "snoozed" | "due") => shelves.find(group => group.key === shelf)?.items.map(reference =>
+    renderChat(reference, shelf === "due" ? "working" : shelf));
 
   return <View testID="thread-inbox-layout" style={[s.panel, { backgroundColor: colors.surface0 }]}>
-    <View style={s.header}>
+    {!compact && <View style={s.header}>
       <Pressable accessibilityRole="button" accessibilityLabel="Close sidebar" style={s.iconButton}
         onPress={() => { if (Platform.OS !== "web" || !closeSidebar()) view.dismiss(); }}>
         <Icon name="PanelLeftClose" size={16} color={colors.foregroundMuted} />
@@ -374,13 +481,13 @@ function Inbox(view: Props) {
         <Icon icon={paseoLogo} size={21} color={colors.foreground} />
         <Text style={{fontSize:15, fontWeight:"600", color:colors.foreground}}>Paseo</Text>
       </Pressable>
-      {Platform.OS === "web" && <>
+      {!compact && <>
         <Pressable accessibilityRole="button" accessibilityLabel="Go back" style={s.iconButton}
           onPress={() => navigateHistory("back")}><Icon name="ArrowLeft" size={15} color={colors.foregroundMuted} /></Pressable>
         <Pressable accessibilityRole="button" accessibilityLabel="Go forward" style={s.iconButton}
           onPress={() => navigateHistory("forward")}><Icon name="ArrowRight" size={15} color={colors.foregroundMuted} /></Pressable>
       </>}
-    </View>
+    </View>}
     <View style={s.toolbar}>
       <View style={[s.search, { backgroundColor: colors.surface2 }, searchFocused && { borderColor: colors.accent }]}>
         <Icon name="Search" size={14} color={colors.foregroundMuted} />
@@ -389,13 +496,13 @@ function Inbox(view: Props) {
           placeholderTextColor={colors.foregroundMuted} autoCorrect={false} autoCapitalize="none"
           style={[s.searchInput, { color: colors.foreground }]} />
         {search !== "" && <Pressable accessibilityRole="button" accessibilityLabel="Clear search"
-          onPress={() => setSearch("")} style={s.iconButton}><Icon name="X" size={14} color={colors.foregroundMuted} /></Pressable>}
+          onPress={() => setSearch("")} style={[s.iconButton, compact && s.touchIcon]}><Icon name="X" size={14} color={colors.foregroundMuted} /></Pressable>}
       </View>
       <Pressable accessibilityRole="button" accessibilityLabel={selectedProject && scope ? "Projects, " + scope.name : "Projects"}
-        accessibilityState={{ expanded: picker }} onPress={() => picker ? closePicker() : setPicker(true)} style={s.iconButton}>
+        accessibilityState={{ expanded: picker }} onPress={() => picker ? closePicker() : setPicker(true)} style={[s.iconButton, compact && s.touchIcon]}>
         <Icon name="Folder" size={16} color={selectedProject ? colors.accent : colors.foregroundMuted} />
       </Pressable>
-      {Platform.OS === "web" && <>
+      {!compact && <>
         <Pressable accessibilityRole="button" accessibilityLabel="Sidebar navigation" testID="thread-inbox-navigation"
           onPress={closePicker} style={s.iconButton}><Icon name="Menu" size={16} color="#fff" /></Pressable>
         <Pressable accessibilityRole="button" accessibilityLabel="New chat" style={s.iconButton}
@@ -415,7 +522,7 @@ function Inbox(view: Props) {
           autoCorrect={false} autoCapitalize="none" style={[s.searchInput, { color: colors.foreground }]} />
       </View>
       <ScrollView keyboardShouldPersistTaps="handled">
-        {Platform.OS === "web" && <Pressable accessibilityRole="button" style={s.projectRow}
+        {!compact && <Pressable accessibilityRole="button" style={s.projectRow}
           onPress={() => {
             if (openAddProject()) closePicker();
             else setError("Add project is unavailable");
@@ -425,7 +532,7 @@ function Inbox(view: Props) {
         </Pressable>}
         <Pressable accessibilityRole="button" accessibilityState={{ selected: !selectedProject }}
           onPress={() => { setScope(null); closePicker(); }}
-          style={[s.projectRow, !selectedProject && { backgroundColor: colors.surface2 }]}>
+          style={[s.projectRow, compact && s.touch, !selectedProject && { backgroundColor: colors.surface2 }]}>
           <Icon name={selectedProject ? "Folder" : "FolderCheck"} size={15} color={colors.foregroundMuted} />
           <Text style={[s.projectLabel, { color: colors.foreground }]}>All projects</Text>
         </Pressable>
@@ -442,8 +549,12 @@ function Inbox(view: Props) {
     </ScrollView>
     {!!error && <Text accessibilityRole="alert" style={[s.message, { color: colors.statusDanger }]}>{error}</Text>}
     {workingCount > 0 && <>
-      <ShelfButton label="Working" count={workingCount} open={workingOpen} toggle={() => setWorkingOpen(open => !open)} view={view} />
-      {workingOpen && <ScrollView style={s.drawer} contentContainerStyle={s.list}>{rows("working")}</ScrollView>}
+      <ShelfButton label={dueCount ? "Working · " + dueCount + " due" : "Working"} count={workingCount} open={workingOpen} toggle={() => setWorkingOpen(open => !open)} view={view} />
+      {workingOpen && <ScrollView style={s.drawer} contentContainerStyle={s.list}>{rows("due")}{rows("working")}</ScrollView>}
+    </>}
+    {snoozedCount > 0 && <>
+      <ShelfButton label="Snoozed" count={snoozedCount} open={snoozedOpen} toggle={() => setSnoozedOpen(open => !open)} view={view} />
+      {snoozedOpen && <ScrollView style={s.drawer} contentContainerStyle={s.list}>{rows("snoozed")}</ScrollView>}
     </>}
     <ShelfButton label="Settled" count={settledCount} open={settledOpen} toggle={() => setSettledOpen(open => !open)} view={view} />
     {settledOpen && <ScrollView style={s.drawer} contentContainerStyle={s.list} keyboardShouldPersistTaps="handled">
@@ -461,7 +572,13 @@ const s = StyleSheet.create({
   panel: { flex: 1, minHeight: 0 },
   menuBackdrop: { flex: 1, justifyContent: "center", padding: 8 },
   menuDismiss: { ...StyleSheet.absoluteFillObject },
+  menuShade: { ...StyleSheet.absoluteFillObject, backgroundColor: "#0005" },
+  compactMenu: { width: "90%", maxWidth: 360, maxHeight: "80%" },
+  touch: { minHeight: 44 },
+  touchIcon: { width: 44, height: 44 },
+  touchAction: { width: 44, height: 44 },
   menu: { width: 216, alignSelf: "center", borderWidth: StyleSheet.hairlineWidth, borderRadius: 10, paddingVertical: 6 },
+  desktopSnoozeMenu: { maxHeight: "85%" },
   menuHeading: { paddingHorizontal: 16, paddingVertical: 8, fontSize: 12 },
   menuItem: { minHeight: 32, justifyContent: "center", paddingHorizontal: 16 },
   menuInput: { minHeight: 38, marginHorizontal: 16, paddingHorizontal: 8, borderWidth: 1, borderRadius: 6 },
